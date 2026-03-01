@@ -1,0 +1,3 @@
+Admin Login Credentials:
+Email: admin@fundimarketplace.com
+Password: admin123
