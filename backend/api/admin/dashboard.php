@@ -122,6 +122,68 @@ try {
     ");
     $categories = $stmt->fetchAll();
     
+    // Get contact messages (from notifications with action_type = 'contact')
+    $stmt = $db->query("
+        SELECT id, user_id, title, body, action_type, is_read, created_at
+        FROM notifications
+        WHERE action_type = 'contact'
+        ORDER BY created_at DESC
+        LIMIT 50
+    ");
+    $contactMessages = $stmt->fetchAll();
+    
+    // Get recent activities (combine recent users and jobs)
+    $activities = [];
+    
+    // Recent user registrations
+    $stmt = $db->query("
+        SELECT 'user_registered' as type, id, name, role, created_at
+        FROM users
+        ORDER BY created_at DESC
+        LIMIT 5
+    ");
+    $recentRegistrations = $stmt->fetchAll();
+    
+    // Recent jobs posted
+    $stmt = $db->query("
+        SELECT 'job_posted' as type, id, unique_id, title, status, posted_at
+        FROM jobs
+        ORDER BY posted_at DESC
+        LIMIT 5
+    ");
+    $recentJobsPosted = $stmt->fetchAll();
+    
+    // Combine and sort activities by timestamp
+    $allActivities = [];
+    foreach ($recentRegistrations as $r) {
+        $allActivities[] = [
+            'type' => 'user_registered',
+            'id' => $r['id'],
+            'title' => 'New ' . $r['role'] . ' registered',
+            'description' => $r['name'] . ' just joined as a ' . ucfirst($r['role']),
+            'timestamp' => $r['created_at'],
+            'icon' => 'person_add'
+        ];
+    }
+    foreach ($recentJobsPosted as $j) {
+        $allActivities[] = [
+            'type' => 'job_posted',
+            'id' => $j['id'],
+            'title' => 'New job posted',
+            'description' => $j['title'] . ' job posted in ' . $j['status'],
+            'timestamp' => $j['posted_at'],
+            'icon' => 'work'
+        ];
+    }
+    
+    // Sort by timestamp descending
+    usort($allActivities, function($a, $b) {
+        return strtotime($b['timestamp']) - strtotime($a['timestamp']);
+    });
+    
+    // Take top 10 activities
+    $recentActivities = array_slice($allActivities, 0, 10);
+    
     $dashboardData = [
         'stats' => [
             'total_users' => $totalClients + $totalFundis + 1,
@@ -136,7 +198,9 @@ try {
         'recent_users' => $recentUsers,
         'recent_jobs' => $recentJobs,
         'top_fundis' => $topFundis,
-        'categories' => $categories
+        'categories' => $categories,
+        'contact_messages' => $contactMessages,
+        'recent_activities' => $recentActivities
     ];
     
     successResponse($dashboardData);

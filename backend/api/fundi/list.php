@@ -6,11 +6,9 @@
  * Returns list of fundis with optional filters
  */
 
-require_once dirname(__DIR__, 2) . '/config/database.php';
+// CORS fix - MUST be at the very top before any output
+require_once dirname(__DIR__) . '/cors_handler.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
-
-// Enable CORS
-enableCORS();
 
 // Only allow GET requests
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {

@@ -46,23 +46,26 @@ try {
     // Get all dashboard data
     $dashboardData = [
         'my_jobs' => [],
-        'applications_received' => [],
+        'received_applications' => [],
         'messages' => [],
         'notifications' => [],
-        'reviews' => [],
+        'reviews_given' => [],
         'stats' => []
     ];
     
-    // Get my posted jobs
+    // Get my posted jobs - use LEFT JOIN in case category doesn't exist
     $stmt = $db->prepare("
         SELECT j.*, cat.name as category_name, cat.icon as category_icon
         FROM jobs j
-        JOIN categories cat ON j.category_id = cat.id
+        LEFT JOIN categories cat ON j.category_id = cat.id
         WHERE j.client_id = ?
         ORDER BY j.posted_at DESC
     ");
     $stmt->execute([$userId]);
     $jobs = $stmt->fetchAll();
+    
+    // Debug: log the number of jobs found
+    error_log("Dashboard: Found " . count($jobs) . " jobs for user $userId");
     
     foreach ($jobs as &$job) {
         $job['required_skills'] = jsonToArray($job['required_skills']);
@@ -91,7 +94,7 @@ try {
         $app['job_budget'] = (float)$app['job_budget'];
         $app['fundi_rating'] = (float)$app['fundi_rating'];
     }
-    $dashboardData['applications_received'] = $applications;
+    $dashboardData['received_applications'] = $applications;
     
     // Get messages
     $stmt = $db->prepare("
@@ -141,7 +144,7 @@ try {
         $review['rating'] = (float)$review['rating'];
         $review['images'] = jsonToArray($review['images']);
     }
-    $dashboardData['reviews'] = $reviews;
+    $dashboardData['reviews_given'] = $reviews;
     
     // Calculate stats
     $openJobs = count(array_filter($jobs, fn($j) => $j['status'] === 'open'));
@@ -154,17 +157,18 @@ try {
     $clientStats = $stmt->fetch();
     
     $dashboardData['stats'] = [
-        'total_jobs_posted' => (int)($clientStats['jobs_posted'] ?? count($jobs)),
-        'open_jobs' => $openJobs,
+        'jobs_posted' => (int)($clientStats['jobs_posted'] ?? count($jobs)),
         'active_jobs' => $activeJobs,
         'completed_jobs' => $completedJobs,
         'total_spent' => (float)($clientStats['total_spent'] ?? 0),
-        'total_applications' => count($applications),
-        'unread_messages' => count(array_filter($messages, fn($m) => !$m['is_read'] && $m['receiver_id'] == $userId))
+        'pending_applications' => count(array_filter($applications, fn($a) => $a['status'] === 'pending')),
+        'reviews_given' => count($reviews)
     ];
     
     successResponse($dashboardData);
     
 } catch (PDOException $e) {
+    // Log the error
+    error_log("Dashboard error: " . $e->getMessage());
     errorResponse('Failed to load dashboard: ' . $e->getMessage(), 500);
 }

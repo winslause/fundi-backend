@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:image_picker/image_picker.dart';
+import 'dart:io';
 import 'models.dart';
 import 'data.dart';
 import 'components.dart';
 import 'modals.dart';
 import 'auth.dart';
 import 'api_service.dart';
+import 'nearby_map.dart';
+import 'location_service.dart';
 
 class ClientDashboard extends StatefulWidget {
   final Client? client;
@@ -25,7 +29,7 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
   String get _userEmail => _currentUser?.email ?? '';
   String? get _userPhone => _currentUser?.phone;
   String? get _userLocation => _currentUser?.location;
-  String? get _userProfileImage => _currentUser?.profileImage;
+  String? get _userProfileImage => ApiService.getFullImageUrl(_currentUser?.profileImage);
   DateTime get _userJoinedAt => _currentUser?.joinedAt ?? DateTime.now();
   int get _userJobsPosted => _currentUser is Client ? (_currentUser as Client).jobsPosted : 0;
   double get _userTotalSpent => _currentUser is Client ? (_currentUser as Client).totalSpent.toDouble() : 0.0;
@@ -39,12 +43,14 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
   late AnimationController _sidebarController;
   late Animation<double> _sidebarAnimation;
   
-  // Mock data
-  late List<Job> _clientJobs;
-  late List<JobApplication> _receivedApplications;
-  late List<Message> _messages;
-  late List<AppNotification> _notifications;
-  late List<Review> _reviewsGiven;
+  // Mock data - now populated from API
+  List<Job> _clientJobs = [];
+  List<JobApplication> _receivedApplications = [];
+  List<Message> _messages = [];
+  List<AppNotification> _notifications = [];
+  List<Review> _reviewsGiven = [];
+  bool _isLoadingData = true;
+  String? _errorMessage;
   
   // Profile editing
   bool _isEditingProfile = false;
@@ -52,6 +58,30 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _locationController = TextEditingController();
+
+  // Categories and skills for job posting
+  List<Category> _categories = [];
+  List<Skill> _skills = [];
+  bool _isLoadingCategories = true;
+  bool _isLoadingSkills = true;
+
+  // Post job form state
+  final _postJobFormKey = GlobalKey<FormState>();
+  final _titleController = TextEditingController();
+  final _descriptionController = TextEditingController();
+  final _budgetController = TextEditingController();
+  final _locationControllerPost = TextEditingController();
+  String? _selectedCategory;
+  List<String> _selectedSkills = [];
+  bool _isPosting = false;
+  List<File> _jobImages = [];
+  File? _jobVideo; // Single video file
+  final int maxImages = 3;
+  
+  // Image picker for profile picture
+  final ImagePicker _imagePicker = ImagePicker();
+  File? _selectedProfileImage;
+  bool _isUploadingImage = false;
   
   @override
   void initState() {
@@ -77,12 +107,109 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
       _phoneController.text = _currentUser!.phone;
       _locationController.text = _currentUser!.location ?? '';
     }
+
+    // Load categories and skills for job posting
+    _loadCategoriesAndSkills();
+  }
+
+  Future<void> _loadCategoriesAndSkills() async {
+    // Load categories from API
+    final categoriesResponse = await ApiService.getCategories();
+    if (categoriesResponse.success && categoriesResponse.data != null) {
+      final categoriesList = categoriesResponse.data['categories'] as List<dynamic>?;
+      if (categoriesList != null) {
+        setState(() {
+          _categories = categoriesList.map((c) => Category.fromJson(c)).toList();
+          _isLoadingCategories = false;
+        });
+      }
+    } else {
+      // Fall back to mock data
+      setState(() {
+        _categories = MockData.categories;
+        _isLoadingCategories = false;
+      });
+    }
+
+    // Load skills from API
+    final skillsResponse = await ApiService.getAllSkills();
+    if (skillsResponse.success && skillsResponse.data != null) {
+      final skillsList = skillsResponse.data as List<dynamic>?;
+      if (skillsList != null) {
+        setState(() {
+          _skills = skillsList.map((s) => Skill.fromJson(s)).toList();
+          _isLoadingSkills = false;
+        });
+      }
+    } else {
+      // Fall back to default skills
+      setState(() {
+        _skills = [
+          Skill(id: '1', name: 'Plumbing'),
+          Skill(id: '2', name: 'Electrical'),
+          Skill(id: '3', name: 'Carpentry'),
+          Skill(id: '4', name: 'Painting'),
+          Skill(id: '5', name: 'Welding'),
+          Skill(id: '6', name: 'Masonry'),
+          Skill(id: '7', name: 'Roofing'),
+          Skill(id: '8', name: 'Landscaping'),
+        ];
+        _isLoadingSkills = false;
+      });
+    }
   }
   
-  void _loadClientData() {
+  Future<void> _loadClientData() async {
+    // Load data from API
+    debugPrint('ClientDashboard: Loading client data from API...');
+    final response = await ApiService.getClientDashboard();
+    
+    debugPrint('ClientDashboard: API response - success: ${response.success}, data: ${response.data != null}');
+    
+    if (response.success && response.data != null) {
+      final dashboard = ApiClientDashboard.fromJson(response.data);
+      
+      debugPrint('ClientDashboard: Loaded ${dashboard.myJobs.length} jobs from API');
+      
+      setState(() {
+        _clientJobs = dashboard.myJobs;
+        _receivedApplications = dashboard.receivedApplications;
+        _messages = dashboard.messages;
+        _notifications = dashboard.notifications;
+        _reviewsGiven = dashboard.reviewsGiven;
+        _isLoadingData = false;
+        _errorMessage = null;
+      });
+    } else {
+      // Log the error but don't fall back to mock data silently
+      debugPrint('ClientDashboard: API error - ${response.message}');
+      setState(() {
+        _clientJobs = [];
+        _receivedApplications = [];
+        _messages = [];
+        _notifications = [];
+        _reviewsGiven = [];
+        _isLoadingData = false;
+        _errorMessage = response.message.isNotEmpty ? response.message : 'Failed to load data from server';
+      });
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: ${response.message}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+  
+  void _loadMockData() {
+    final userId = _currentUser?.id ?? '';
+    
     // Get client's jobs
     _clientJobs = MockData.jobs
-        .where((job) => job.clientId == _currentUser?.id)
+        .where((job) => job.clientId == userId)
         .toList();
     
     // Get applications for client's jobs
@@ -95,20 +222,110 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
     // Get client's messages
     _messages = MockData.messages
         .where((msg) => 
-          msg.senderId == _currentUser?.id || 
-          msg.receiverId == _currentUser?.id
+          msg.senderId == userId || 
+          msg.receiverId == userId
         )
         .toList();
     
     // Get client's notifications
     _notifications = MockData.notifications
-        .where((notif) => notif.userId == _currentUser?.id)
+        .where((notif) => notif.userId == userId)
         .toList();
     
     // Get reviews given by client
     _reviewsGiven = MockData.reviews
-        .where((review) => review.fromUserId == _currentUser?.id)
+        .where((review) => review.fromUserId == userId)
         .toList();
+  }
+  
+  Future<void> _pickProfileImage() async {
+    showModalBottomSheet(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera),
+              title: const Text('Take a photo'),
+              onTap: () async {
+                Navigator.pop(context);
+                final XFile? image = await _imagePicker.pickImage(
+                  source: ImageSource.camera,
+                  maxWidth: 800,
+                  maxHeight: 800,
+                  imageQuality: 85,
+                );
+                if (image != null) {
+                  setState(() {
+                    _selectedProfileImage = File(image.path);
+                  });
+                  _uploadProfileImage();
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choose from gallery'),
+              onTap: () async {
+                Navigator.pop(context);
+                final XFile? image = await _imagePicker.pickImage(
+                  source: ImageSource.gallery,
+                  maxWidth: 800,
+                  maxHeight: 800,
+                  imageQuality: 85,
+                );
+                if (image != null) {
+                  setState(() {
+                    _selectedProfileImage = File(image.path);
+                  });
+                  _uploadProfileImage();
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+  
+  Future<void> _uploadProfileImage() async {
+    if (_selectedProfileImage == null) return;
+    
+    setState(() {
+      _isUploadingImage = true;
+    });
+    
+    final response = await ApiService.updateProfilePicture(_selectedProfileImage!.path);
+    
+    setState(() {
+      _isUploadingImage = false;
+    });
+    
+    if (response.success) {
+      // Refresh user data from API to get the new profile image
+      await ApiService.checkSession();
+      
+      // Also refresh dashboard data
+      _loadClientData();
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Profile picture updated successfully'),
+            backgroundColor: Color(0xFFB87333),
+          ),
+        );
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(response.message),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
   
   @override
@@ -287,12 +504,18 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
                 ),
                 _buildSidebarItem(
                   index: 6,
+                  icon: Icons.location_on,
+                  label: 'Nearby Fundis',
+                  isMobile: isMobile,
+                ),
+                _buildSidebarItem(
+                  index: 7,
                   icon: Icons.person,
                   label: 'Profile',
                   isMobile: isMobile,
                 ),
                 _buildSidebarItem(
-                  index: 7,
+                  index: 8,
                   icon: Icons.settings,
                   label: 'Settings',
                   isMobile: isMobile,
@@ -549,9 +772,9 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
             ],
             onSelected: (value) {
               if (value == 'profile') {
-                setState(() => _selectedIndex = 6);
-              } else if (value == 'settings') {
                 setState(() => _selectedIndex = 7);
+              } else if (value == 'settings') {
+                setState(() => _selectedIndex = 8);
               } else if (value == 'logout') {
                 _showLogoutConfirmation();
               }
@@ -595,12 +818,20 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
       case 5:
         return _buildReviews(isMobile);
       case 6:
-        return _buildProfile(isMobile);
+        return _buildNearbyFundis(isMobile);
       case 7:
+        return _buildProfile(isMobile);
+      case 8:
         return _buildSettings(isMobile);
       default:
         return _buildDashboard(isMobile, isTablet);
     }
+  }
+
+  // ==================== NEARBY FUNDIS ====================
+  
+  Widget _buildNearbyFundis(bool isMobile) {
+    return const NearbyUsersMap(isClient: true);
   }
   
   // ==================== DASHBOARD ====================
@@ -725,21 +956,14 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
   // ==================== POST JOB ====================
   
   Widget _buildPostJob(bool isMobile) {
-    final _formKey = GlobalKey<FormState>();
-    final _titleController = TextEditingController();
-    final _descriptionController = TextEditingController();
-    final _budgetController = TextEditingController();
-    final _locationController = TextEditingController();
-    String? _selectedCategory;
-    List<String> _selectedSkills = [];
-    bool _isPosting = false;
-
+    // Use state variables for form key and controllers
+    
     return SingleChildScrollView(
       padding: EdgeInsets.all(isMobile ? 16 : 24),
       child: Container(
         constraints: const BoxConstraints(maxWidth: 800),
         child: Form(
-          key: _formKey,
+          key: _postJobFormKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -778,36 +1002,8 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
               
               const SizedBox(height: 16),
               
-              // Category
-              CustomDropdown<String>(
-                value: _selectedCategory,
-                label: 'Category',
-                items: MockData.categories.map((category) {
-                  return DropdownMenuItem(
-                    value: category.id,
-                    child: Row(
-                      children: [
-                        Text(category.icon),
-                        const SizedBox(width: 8),
-                        Text(category.name),
-                      ],
-                    ),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  setState(() {
-                    _selectedCategory = value;
-                    // Update skills based on category
-                    _selectedSkills = [];
-                  });
-                },
-                validator: (value) {
-                  if (value == null) {
-                    return 'Please select a category';
-                  }
-                  return null;
-                },
-              ),
+              // Category - load from database
+              _buildCategoryDropdown(),
               
               const SizedBox(height: 16),
               
@@ -855,7 +1051,7 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
                   const SizedBox(width: 16),
                   Expanded(
                     child: CustomTextField(
-                      controller: _locationController,
+                      controller: _locationControllerPost,
                       label: 'Location',
                       hint: 'e.g., Nairobi',
                       prefixIcon: Icons.location_on,
@@ -872,85 +1068,39 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
               
               const SizedBox(height: 16),
               
-              // Required Skills (mock)
+              // Required Skills - load from database with add new option
+              _buildSkillsSelector(),
+              
+              const SizedBox(height: 24),
+              
+              // Job Images (up to 3)
               const Text(
-                'Required Skills (Optional)',
+                'Job Images (Optional)',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
                   color: Color(0xFF2C2C2C),
                 ),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  'Plumbing', 'Electrical', 'Carpentry', 'Painting',
-                  'Welding', 'Masonry', 'Roofing', 'Landscaping'
-                ].map((skill) {
-                  bool isSelected = _selectedSkills.contains(skill);
-                  return FilterChip(
-                    label: Text(skill),
-                    selected: isSelected,
-                    onSelected: (selected) {
-                      setState(() {
-                        if (selected) {
-                          _selectedSkills.add(skill);
-                        } else {
-                          _selectedSkills.remove(skill);
-                        }
-                      });
-                    },
-                    selectedColor: const Color(0xFFB87333).withOpacity(0.2),
-                    checkmarkColor: const Color(0xFFB87333),
-                  );
-                }).toList(),
+              const SizedBox(height: 4),
+              Text(
+                'Add up to 3 images to help fundis understand the job',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey.shade600,
+                ),
               ),
+              const SizedBox(height: 12),
+              
+              // Image preview grid
+              _buildImagePicker(),
               
               const SizedBox(height: 24),
               
               // Post button
               PrimaryButton(
                 text: 'POST JOB',
-                onPressed: _isPosting ? null : () {
-                  if (_formKey.currentState!.validate()) {
-                    setState(() => _isPosting = true);
-                    
-                    // Simulate API call
-                    Future.delayed(const Duration(seconds: 2), () {
-                      if (!mounted) return;
-                      setState(() => _isPosting = false);
-                      
-                      // Show success message
-                      showDialog(
-                        context: context,
-                        builder: (context) => AlertDialog(
-                          title: const Icon(Icons.check_circle, color: Color(0xFFB87333), size: 60),
-                          content: const Text(
-                            'Job posted successfully!',
-                            textAlign: TextAlign.center,
-                          ),
-                          actions: [
-                            Center(
-                              child: TextButton(
-                                onPressed: () {
-                                  Navigator.pop(context);
-                                  setState(() => _selectedIndex = 2);
-                                },
-                                style: TextButton.styleFrom(
-                                  foregroundColor: Colors.white,
-                                  backgroundColor: const Color(0xFFB87333),
-                                ),
-                                child: const Text('View My Jobs'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    });
-                  }
-                },
+                onPressed: _isPosting ? null : _submitJob,
                 isLoading: _isPosting,
                 width: double.infinity,
               ),
@@ -960,6 +1110,483 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
       ),
     );
   }
+
+  Widget _buildCategoryDropdown() {
+    if (_isLoadingCategories) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final categories = _categories.isNotEmpty 
+        ? _categories 
+        : MockData.categories;
+
+    return CustomDropdown<String>(
+      value: _selectedCategory,
+      label: 'Category',
+      items: categories.map((category) {
+        return DropdownMenuItem(
+          value: category.id,
+          child: Row(
+            children: [
+              Text(category.icon),
+              const SizedBox(width: 8),
+              Text(category.name),
+            ],
+          ),
+        );
+      }).toList(),
+      onChanged: (value) {
+        setState(() {
+          _selectedCategory = value;
+          // Reset skills when category changes
+          _selectedSkills = [];
+        });
+      },
+      validator: (value) {
+        if (value == null) {
+          return 'Please select a category';
+        }
+        return null;
+      },
+    );
+  }
+
+  Widget _buildSkillsSelector() {
+    final skills = _skills.isNotEmpty 
+        ? _skills.map((s) => s.name).toList() 
+        : <String>['Plumbing', 'Electrical', 'Carpentry', 'Painting', 'Welding', 'Masonry', 'Roofing', 'Landscaping'];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Required Skills (Optional)',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF2C2C2C),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _showAddSkillDialog,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add New'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFB87333),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_isLoadingSkills)
+          const Center(child: CircularProgressIndicator())
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: skills.map((skill) {
+              bool isSelected = _selectedSkills.contains(skill);
+              return FilterChip(
+                label: Text(skill),
+                selected: isSelected,
+                onSelected: (selected) {
+                  setState(() {
+                    if (selected) {
+                      _selectedSkills.add(skill);
+                    } else {
+                      _selectedSkills.remove(skill);
+                    }
+                  });
+                },
+                selectedColor: const Color(0xFFB87333).withOpacity(0.2),
+                checkmarkColor: const Color(0xFFB87333),
+              );
+            }).toList(),
+          ),
+      ],
+    );
+  }
+
+  void _showAddSkillDialog() {
+    final newSkillController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add New Skill'),
+        content: TextField(
+          controller: newSkillController,
+          decoration: const InputDecoration(
+            labelText: 'Skill Name',
+            hintText: 'Enter skill name',
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final newSkill = newSkillController.text.trim();
+              if (newSkill.isNotEmpty) {
+                // Add to selected skills
+                setState(() {
+                  if (!_selectedSkills.contains(newSkill)) {
+                    _selectedSkills.add(newSkill);
+                  }
+                });
+
+                // Optionally save to database
+                await ApiService.addSkill(newSkill);
+
+                // Reload skills to get the new one
+                _loadCategoriesAndSkills();
+
+                if (mounted) {
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Skill added successfully'),
+                      backgroundColor: Color(0xFFB87333),
+                    ),
+                  );
+                }
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFB87333),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImagePicker() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Media type selection
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Add images OR video to help fundis understand the job',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        
+        // Video section
+        if (_jobVideo == null && _jobImages.isEmpty)
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _pickVideo,
+                  icon: const Icon(Icons.videocam),
+                  label: const Text('Add Video'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB87333),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _pickMultipleImages,
+                  icon: const Icon(Icons.add_photo_alternate),
+                  label: const Text('Add Images'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB87333),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        
+        const SizedBox(height: 12),
+        
+        // Video preview
+        if (_jobVideo != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: Stack(
+              children: [
+                Container(
+                  width: double.infinity,
+                  height: 150,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade200,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.video_file, size: 48, color: Color(0xFFB87333)),
+                        SizedBox(height: 8),
+                        Text('Video Selected'),
+                      ],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: GestureDetector(
+                    onTap: _removeVideo,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: Colors.red,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.close,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        
+        // Images section
+        if (_jobImages.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              // Existing images
+              ..._jobImages.asMap().entries.map((entry) {
+                return Stack(
+                  children: [
+                    Container(
+                      width: 80,
+                      height: 80,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        image: DecorationImage(
+                          image: FileImage(entry.value),
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _jobImages.removeAt(entry.key);
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: Colors.red,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.close,
+                            color: Colors.white,
+                            size: 12,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }),
+              // Add image button
+              if (_jobImages.length < maxImages)
+                GestureDetector(
+                  onTap: _pickMultipleImages,
+                  child: Container(
+                    width: 80,
+                    height: 80,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade200,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: Colors.grey.shade400,
+                        style: BorderStyle.solid,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.add_photo_alternate,
+                          color: Colors.grey.shade600,
+                          size: 28,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_jobImages.length}/$maxImages',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Future<void> _pickMultipleImages() async {
+    // Cannot add images if video is already selected
+    if (_jobVideo != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Cannot add images when video is selected. Remove video first.')),
+      );
+      return;
+    }
+    
+    if (_jobImages.length >= maxImages) return;
+    
+    // Try to pick multiple images
+    final List<XFile> images = await _imagePicker.pickMultiImage(
+      maxWidth: 1200,
+      maxHeight: 1200,
+      imageQuality: 85,
+    );
+    
+    if (images.isNotEmpty) {
+      setState(() {
+        for (var image in images) {
+          if (_jobImages.length < maxImages) {
+            _jobImages.add(File(image.path));
+          }
+        }
+      });
+    }
+  }
+
+  // Pick a video for the job
+  Future<void> _pickVideo() async {
+    // Cannot add video if images are already selected
+    if (_jobImages.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Cannot add video when images are selected. Remove images first.')),
+      );
+      return;
+    }
+    
+    try {
+      final XFile? video = await _imagePicker.pickVideo(
+        source: ImageSource.gallery,
+        maxDuration: const Duration(minutes: 2), // Limit to 2 minutes
+      );
+      
+      if (video != null) {
+        setState(() {
+          _jobVideo = File(video.path);
+        });
+      }
+    } catch (e) {
+      debugPrint('Error picking video: $e');
+    }
+  }
+
+  // Remove selected video
+  void _removeVideo() {
+    setState(() {
+      _jobVideo = null;
+    });
+  }
+
+  void _submitJob() async {
+    if (_postJobFormKey.currentState!.validate()) {
+      setState(() => _isPosting = true);
+      
+      // Call API to post job with images or video
+      final response = await ApiService.postJob(
+        title: _titleController.text,
+        description: _descriptionController.text,
+        categoryId: _selectedCategory!,
+        budget: double.parse(_budgetController.text),
+        location: _locationControllerPost.text,
+        requiredSkills: _selectedSkills.isNotEmpty ? _selectedSkills : null,
+        imagePaths: _jobImages.isNotEmpty 
+            ? _jobImages.map((f) => f.path).toList() 
+            : null,
+        videoPath: _jobVideo?.path,
+      );
+      
+      setState(() => _isPosting = false);
+      
+      if (response.success) {
+        // Show success message
+        showDialog(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Icon(Icons.check_circle, color: Color(0xFFB87333), size: 60),
+            content: const Text(
+              'Job posted successfully!',
+              textAlign: TextAlign.center,
+            ),
+            actions: [
+              Center(
+                child: TextButton(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    // Clear form
+                    _titleController.clear();
+                    _descriptionController.clear();
+                    _budgetController.clear();
+                    _locationControllerPost.clear();
+                    setState(() {
+                      _selectedCategory = null;
+                      _selectedSkills = [];
+                      _jobImages = [];
+                      _jobVideo = null;
+                    });
+                    // Refresh data
+                    _loadClientData();
+                    // Now switch to My Jobs tab
+                    setState(() => _selectedIndex = 2);
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    backgroundColor: const Color(0xFFB87333),
+                  ),
+                  child: const Text('View My Jobs'),
+                ),
+              ),
+            ],
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(response.message),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
   
   // ==================== MY JOBS ====================
   
@@ -968,60 +1595,87 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
       return _buildEmptyState(
         icon: Icons.work_outline,
         title: 'No Jobs Posted',
-        message: 'You haven\'t posted any jobs yet',
+        message: 'You haven\'t posted any jobs yet. Tap refresh or post a new job.',
         buttonText: 'Post a Job',
         onPressed: () => setState(() => _selectedIndex = 1),
       );
     }
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(isMobile ? 16 : 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Filters
-          Row(
-            children: [
-              const Text(
-                'Filter:',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFF2C2C2C),
+    return RefreshIndicator(
+      onRefresh: () async {
+        await _loadClientData();
+      },
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.all(isMobile ? 16 : 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header with refresh button
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'My Jobs',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF2C2C2C),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              _buildFilterChip('All', true),
-              _buildFilterChip('Open', false),
-              _buildFilterChip('In Progress', false),
-              _buildFilterChip('Completed', false),
-            ],
-          ),
-          
-          const SizedBox(height: 24),
-          
-          // Jobs grid
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: isMobile ? 1 : (isTablet ? 2 : 3),
-              childAspectRatio: 1.3,
-              mainAxisSpacing: 16,
-              crossAxisSpacing: 16,
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _loadClientData,
+                  tooltip: 'Refresh',
+                ),
+              ],
             ),
-            itemCount: _clientJobs.length,
-            itemBuilder: (context, index) {
-              return JobCard(
-                job: _clientJobs[index],
-                onTap: () => context.showJobDetails(_clientJobs[index]),
-              );
-            },
-          ),
-        ],
+            const SizedBox(height: 16),
+            
+            // Filters
+            Row(
+              children: [
+                const Text(
+                  'Filter:',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF2C2C2C),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                _buildFilterChip('All', true),
+                _buildFilterChip('Open', false),
+                _buildFilterChip('In Progress', false),
+                _buildFilterChip('Completed', false),
+              ],
+            ),
+            
+            const SizedBox(height: 24),
+
+            // Jobs grid
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: isMobile ? 1 : (isTablet ? 2 : 3),
+                childAspectRatio: 1.3,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 16,
+              ),
+              itemCount: _clientJobs.length,
+              itemBuilder: (context, index) {
+                return JobCard(
+                  job: _clientJobs[index],
+                  onTap: () => context.showJobDetails(_clientJobs[index]),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
-  
+
   Widget _buildFilterChip(String label, bool isSelected) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
@@ -1544,16 +2198,28 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
                   Positioned(
                     bottom: 0,
                     right: 0,
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFB87333),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.camera_alt,
-                        color: Colors.white,
-                        size: 16,
+                    child: GestureDetector(
+                      onTap: _pickProfileImage,
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFB87333),
+                          shape: BoxShape.circle,
+                        ),
+                        child: _isUploadingImage
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.camera_alt,
+                                color: Colors.white,
+                                size: 16,
+                              ),
                       ),
                     ),
                   ),
@@ -1959,6 +2625,7 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
       'Applications',
       'Messages',
       'Reviews',
+      'Nearby Fundis',
       'Profile',
       'Settings',
     ];
@@ -1989,9 +2656,17 @@ class _ClientDashboardState extends State<ClientDashboard> with TickerProviderSt
       message: 'Are you sure you want to logout?',
       confirmText: 'LOGOUT',
       cancelText: 'CANCEL',
-      onConfirm: () {
+      onConfirm: () async {
+        // Clear local session immediately
+        await ApiService.clearSession();
+        
+        // Call logout API to invalidate server session
+        await ApiService.logout();
+        
         // Navigate to home page
-        Navigator.pushReplacementNamed(context, '/');
+        if (mounted) {
+          Navigator.pushReplacementNamed(context, '/');
+        }
       },
     );
   }

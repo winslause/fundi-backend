@@ -12,25 +12,37 @@ require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
 enableCORS();
 
+// Send session header for Flutter Web compatibility
+sendSessionHeader();
+
 try {
-    // Verify admin
+    // Verify admin - support both session and token authentication
     $headers = getallheaders();
     $token = $headers['Authorization'] ?? $headers['authorization'] ?? null;
     
-    if (!$token) {
-        errorResponse('Authorization token required', 401);
+    $userId = null;
+    
+    // Try token-based authentication first
+    if ($token) {
+        $token = str_replace('Bearer ', '', $token);
+        $tokenData = json_decode(base64_decode($token), true);
+        if ($tokenData && isset($tokenData['user_id'])) {
+            $userId = $tokenData['user_id'];
+        }
     }
     
-    $token = str_replace('Bearer ', '', $token);
-    $tokenData = json_decode(base64_decode($token), true);
+    // Try session-based authentication (session already started in helpers.php with correct ID)
+    if (!$userId && isset($_SESSION['user_id'])) {
+        $userId = $_SESSION['user_id'];
+    }
     
-    if (!$tokenData || !isset($tokenData['user_id'])) {
-        errorResponse('Invalid token', 401);
+    if (!$userId) {
+        errorResponse('Authorization required', 401);
     }
     
     $db = getDB();
     $stmt = $db->prepare("SELECT role FROM users WHERE id = ?");
-    $stmt->execute([$tokenData['user_id']]);
+    $stmt->execute([$userId]);
     $user = $stmt->fetch();
     
     if (!$user || $user['role'] !== 'admin') {
@@ -57,6 +69,11 @@ try {
             $stmt = $db->prepare("SELECT COUNT(*) as count FROM jobs WHERE category_id = ?");
             $stmt->execute([$cat['id']]);
             $cat['job_count'] = (int)$stmt->fetch()['count'];
+            
+            // Note: Fundis are not directly linked to categories in the schema
+            // Skills are stored as strings in fundi_skills table
+            // For now, set fundi_count to 0
+            $cat['fundi_count'] = 0;
         }
         
         successResponse(['categories' => $categories]);
@@ -64,12 +81,66 @@ try {
     
     // POST - Create category
     elseif ($method === 'POST') {
-        $data = getJsonInput();
-        validateRequired($data, ['name']);
+        // Check if this is a multipart form request (with file upload)
+        $name = null;
+        $icon = '🔧';
+        $color = '#B87333';
         
-        $name = sanitize($data['name']);
-        $icon = sanitize($data['icon'] ?? '🔧');
-        $color = sanitize($data['color'] ?? '#B87333');
+        if (isset($_FILES['icon_image']) && $_FILES['icon_image']['error'] === UPLOAD_ERR_OK) {
+            // Handle file upload - go up 3 levels from api/admin/ to get to project root
+            $uploadDir = dirname(__DIR__, 3) . '/uploads/categories/';
+            if (!is_dir($uploadDir)) {
+                mkdir($uploadDir, 0755, true);
+            }
+            
+            $fileTmpPath = $_FILES['icon_image']['tmp_name'];
+            $fileName = $_FILES['icon_image']['name'];
+            $fileSize = $_FILES['icon_image']['size'];
+            $fileType = $_FILES['icon_image']['type'];
+            
+            // Get file extension
+            $fileNameCmps = explode('.', $fileName);
+            $fileExtension = strtolower(end($fileNameCmps));
+            
+            // Generate new file name
+            $newFileName = 'cat_' . time() . '.' . $fileExtension;
+            
+            // Allowed extensions
+            $allowedExts = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+            if (!in_array($fileExtension, $allowedExts)) {
+                errorResponse('Invalid file type. Allowed: jpg, jpeg, png, gif, webp');
+            }
+            
+            // Max file size 2MB
+            if ($fileSize > 2 * 1024 * 1024) {
+                errorResponse('File too large. Max size: 2MB');
+            }
+            
+            // Move file to uploads directory
+            $destPath = $uploadDir . $newFileName;
+            if (move_uploaded_file($fileTmpPath, $destPath)) {
+                // Set icon to the uploaded file URL
+                $icon = '/uploads/categories/' . $newFileName;
+            } else {
+                errorResponse('Failed to upload image');
+            }
+            
+            // Also get name from form field if present
+            if (isset($_POST['name'])) {
+                $name = sanitize($_POST['name']);
+            }
+            if (isset($_POST['color'])) {
+                $color = sanitize($_POST['color']);
+            }
+        } else {
+            // Regular JSON request
+            $data = getJsonInput();
+            validateRequired($data, ['name']);
+            
+            $name = sanitize($data['name']);
+            $icon = sanitize($data['icon'] ?? '🔧');
+            $color = sanitize($data['color'] ?? '#B87333');
+        }
         
         // Check if name exists
         $stmt = $db->prepare("SELECT id FROM categories WHERE name = ?");
@@ -91,24 +162,92 @@ try {
     
     // PUT - Update category
     elseif ($method === 'PUT') {
-        $data = getJsonInput();
-        validateRequired($data, ['category_id']);
-        
-        $categoryId = (int)$data['category_id'];
+        // Check if this is a multipart form request (with file upload)
+        $categoryId = null;
         $updates = [];
         $params = [];
         
-        $allowedFields = ['name', 'icon', 'color', 'is_active'];
-        
-        foreach ($allowedFields as $field) {
-            if (isset($data[$field])) {
-                $updates[] = "$field = ?";
-                $params[] = $data[$field];
+        if (isset($_FILES['icon_image']) && $_FILES['icon_image']['error'] === UPLOAD_ERR_OK) {
+            // Handle file upload - go up 3 levels from api/admin/ to get to project root
+            $uploadDir = dirname(__DIR__, 3) . '/uploads/categories/';
+            if (!is_dir($uploadDir)) {
+                mkdir($uploadDir, 0755, true);
+            }
+            
+            $fileTmpPath = $_FILES['icon_image']['tmp_name'];
+            $fileName = $_FILES['icon_image']['name'];
+            $fileSize = $_FILES['icon_image']['size'];
+            $fileType = $_FILES['icon_image']['type'];
+            
+            // Get file extension
+            $fileNameCmps = explode('.', $fileName);
+            $fileExtension = strtolower(end($fileNameCmps));
+            
+            // Generate new file name
+            $newFileName = 'cat_' . time() . '.' . $fileExtension;
+            
+            // Allowed extensions
+            $allowedExts = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+            if (!in_array($fileExtension, $allowedExts)) {
+                errorResponse('Invalid file type. Allowed: jpg, jpeg, png, gif, webp');
+            }
+            
+            // Max file size 2MB
+            if ($fileSize > 2 * 1024 * 1024) {
+                errorResponse('File too large. Max size: 2MB');
+            }
+            
+            // Move file to uploads directory
+            $destPath = $uploadDir . $newFileName;
+            if (move_uploaded_file($fileTmpPath, $destPath)) {
+                // Add icon to updates
+                $updates[] = "icon = ?";
+                $params[] = '/uploads/categories/' . $newFileName;
+            } else {
+                errorResponse('Failed to upload image');
+            }
+            
+            // Get category_id from form field
+            if (isset($_POST['category_id'])) {
+                $categoryId = (int)$_POST['category_id'];
+            }
+            
+            // Get other fields from form
+            if (isset($_POST['name'])) {
+                $updates[] = "name = ?";
+                $params[] = sanitize($_POST['name']);
+            }
+            if (isset($_POST['color'])) {
+                $updates[] = "color = ?";
+                $params[] = sanitize($_POST['color']);
+            }
+            if (isset($_POST['is_active'])) {
+                $updates[] = "is_active = ?";
+                $params[] = (int)$_POST['is_active'];
+            }
+        } else {
+            // Regular JSON request
+            $data = getJsonInput();
+            validateRequired($data, ['category_id']);
+            
+            $categoryId = (int)$data['category_id'];
+            
+            $allowedFields = ['name', 'icon', 'color', 'is_active'];
+            
+            foreach ($allowedFields as $field) {
+                if (isset($data[$field])) {
+                    $updates[] = "$field = ?";
+                    $params[] = $data[$field];
+                }
             }
         }
         
         if (empty($updates)) {
             errorResponse('No fields to update');
+        }
+        
+        if ($categoryId === null) {
+            errorResponse('Category ID is required');
         }
         
         $params[] = $categoryId;

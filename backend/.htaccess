@@ -1,0 +1,25 @@
+# CORS Configuration for Fundi Backend API
+# Enable CORS for all API requests
+
+# Enable mod_headers if available
+<IfModule mod_headers.c>
+    # Enable CORS - allow all origins for development
+    Header set Access-Control-Allow-Origin "*"
+    Header set Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS, PATCH"
+    Header set Access-Control-Allow-Headers "Content-Type, Authorization, X-Requested-With, X-Session-Id, Accept, Origin, Cache-Control, X-Token, X-App-Version"
+    Header set Access-Control-Allow-Credentials "true"
+    Header set Access-Control-Max-Age "86400"
+    Header set X-Content-Type-Options "nosniff"
+</IfModule>
+
+# PHP Settings
+php_flag display_errors off
+php_flag log_errors on
+
+# Allow direct access to PHP files in api folder
+# Don't rewrite if the file exists
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+
+# Rewrite non-existent paths to index.php
+RewriteRule ^api/(.*)$ api/index.php [L]

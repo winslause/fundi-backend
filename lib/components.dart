@@ -1180,7 +1180,8 @@ class JobCard extends StatelessWidget {
       (c) => c.id == job.categoryId,
       orElse: () => MockData.categories.first,
     );
-    final client = MockData.getClientById(job.clientId);
+    // Use client info from job if available (from API), otherwise fallback to MockData
+    final clientName = job.clientName ?? MockData.getClientById(job.clientId)?.name ?? 'Unknown';
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 600;
     
@@ -1246,7 +1247,7 @@ class JobCard extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          client?.name ?? 'Unknown',
+                          clientName,
                           style: TextStyle(
                             fontSize: clientSize,
                             color: Colors.grey.shade600,
@@ -1484,7 +1485,7 @@ class FundiCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.vertical(top: Radius.circular(borderRadius)),
               child: CachedNetworkImage(
-                imageUrl: fundi.profileImage ?? 'https://randomuser.me/api/portraits/men/1.jpg',
+                imageUrl: fundi.profileImage ?? 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150',
                 height: imageHeight,
                 width: double.infinity,
                 fit: BoxFit.cover,
@@ -1670,7 +1671,7 @@ class FundiCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.horizontal(left: Radius.circular(isMobile ? 6 : 8)),
               child: CachedNetworkImage(
-                imageUrl: fundi.profileImage ?? 'https://randomuser.me/api/portraits/men/1.jpg',
+                imageUrl: fundi.profileImage ?? 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150',
                 width: imageWidth,
                 height: imageHeight,
                 fit: BoxFit.cover,

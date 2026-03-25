@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
+import 'package:image_picker/image_picker.dart';
 import 'models.dart';
 import 'data.dart';
 import 'components.dart';
@@ -32,7 +36,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
     return _currentUser!.email;
   }
   String? get _userPhone => _currentUser?.phone;
-  String? get _userProfileImage => _currentUser?.profileImage;
+  String? get _userProfileImage => ApiService.getFullImageUrl(_currentUser?.profileImage);
   DateTime get _userJoinedAt {
     if (_currentUser == null) return DateTime.now();
     return _currentUser!.joinedAt;
@@ -55,8 +59,23 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
   List<Fundi> _pendingFundis = [];
   List<AppNotification> _notifications = [];
   List<Category> _categories = [];
+  List<ContactMessage> _contactMessages = [];
   bool _isLoadingData = true;
   String? _dataError;
+  
+  // Dashboard stats from API
+  int _totalUsers = 0;
+  int _totalClients = 0;
+  int _totalFundis = 0;
+  int _totalJobs = 0;
+  int _openJobs = 0;
+  int _activeJobs = 0;
+  int _completedJobs = 0;
+  int _totalApplications = 0;
+  double _totalRevenue = 0.0;
+  
+  // Recent activities from API
+  List<Map<String, dynamic>> _recentActivities = [];
   
   // Search and filters
   String _searchQuery = '';
@@ -80,6 +99,10 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
   bool _showCurrentPassword = false;
   bool _showNewPassword = false;
   bool _showConfirmPassword = false;
+  
+  // Image picker for category icons
+  final ImagePicker _imagePicker = ImagePicker();
+  XFile? _selectedCategoryImage;
   
   @override
   void initState() {
@@ -200,6 +223,16 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
     setState(() {
       _isLoadingData = true;
       _dataError = null;
+      // Reset stats before loading
+      _totalUsers = 0;
+      _totalClients = 0;
+      _totalFundis = 0;
+      _totalJobs = 0;
+      _openJobs = 0;
+      _activeJobs = 0;
+      _completedJobs = 0;
+      _totalApplications = 0;
+      _totalRevenue = 0.0;
     });
     
     try {
@@ -263,9 +296,36 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
           
           // Use dashboard data for notifications/stats
           if (dashboardResponse.success && dashboardResponse.data != null) {
+            // Parse stats from dashboard API - no nested setState needed
+            final statsData = dashboardResponse.data['stats'];
+            if (statsData != null) {
+              _totalUsers = (statsData['total_users'] ?? 0).toInt();
+              _totalClients = (statsData['total_clients'] ?? 0).toInt();
+              _totalFundis = (statsData['total_fundis'] ?? 0).toInt();
+              _totalJobs = (statsData['total_jobs'] ?? 0).toInt();
+              _openJobs = (statsData['open_jobs'] ?? 0).toInt();
+              _activeJobs = (statsData['active_jobs'] ?? 0).toInt();
+              _completedJobs = (statsData['completed_jobs'] ?? 0).toInt();
+              _totalApplications = (statsData['total_applications'] ?? 0).toInt();
+            }
+            
             // Parse notifications if available
             final notificationsData = dashboardResponse.data['notifications'] as List<dynamic>? ?? [];
             _notifications = notificationsData.map((n) => _parseNotification(n)).toList();
+            
+            // Parse contact messages if available
+            final contactMessagesData = dashboardResponse.data['contact_messages'] as List<dynamic>? ?? [];
+            _contactMessages = contactMessagesData.map((c) => _parseContactMessage(c)).toList();
+            
+            // Parse recent activities if available
+            final activitiesData = dashboardResponse.data['recent_activities'] as List<dynamic>? ?? [];
+            _recentActivities = activitiesData.map<Map<String, dynamic>>((a) => {
+              'type': (a['type'] ?? '').toString(),
+              'title': (a['title'] ?? '').toString(),
+              'description': (a['description'] ?? '').toString(),
+              'timestamp': (a['timestamp'] ?? '').toString(),
+              'icon': (a['icon'] ?? 'info').toString(),
+            }).toList();
           }
           
           // Set error message if any API failed
@@ -301,6 +361,18 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
           _pendingFundis = [];
           _notifications = [];
           _categories = [];
+          _contactMessages = [];
+          _recentActivities = [];
+          // Reset stats
+          _totalUsers = 0;
+          _totalClients = 0;
+          _totalFundis = 0;
+          _totalJobs = 0;
+          _openJobs = 0;
+          _activeJobs = 0;
+          _completedJobs = 0;
+          _totalApplications = 0;
+          _totalRevenue = 0.0;
         });
       }
     }
@@ -313,15 +385,27 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
       orElse: () => UserRole.client,
     );
     
-    // Handle is_verified which might be int or bool
+    // Handle is_verified which might be int, bool, or String
     bool isVerified = false;
     if (json['is_verified'] != null) {
       if (json['is_verified'] is bool) {
-        isVerified = json['is_verified'];
+        isVerified = json['is_verified'] as bool;
       } else if (json['is_verified'] is int) {
-        isVerified = json['is_verified'] == 1;
+        isVerified = (json['is_verified'] as int) == 1;
       } else if (json['is_verified'] is String) {
         isVerified = json['is_verified'] == '1' || json['is_verified'].toLowerCase() == 'true';
+      }
+    }
+    
+    // Handle is_featured which might be int, bool, or String
+    bool isFeatured = false;
+    if (json['is_featured'] != null) {
+      if (json['is_featured'] is bool) {
+        isFeatured = json['is_featured'] as bool;
+      } else if (json['is_featured'] is int) {
+        isFeatured = (json['is_featured'] as int) == 1;
+      } else if (json['is_featured'] is String) {
+        isFeatured = json['is_featured'] == '1' || json['is_featured'].toLowerCase() == 'true';
       }
     }
     
@@ -329,45 +413,44 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
     double rating = 0.0;
     if (json['rating'] != null) {
       if (json['rating'] is double) {
-        rating = json['rating'];
+        rating = json['rating'] as double;
       } else if (json['rating'] is int) {
         rating = (json['rating'] as int).toDouble();
       } else if (json['rating'] is String) {
-        rating = double.tryParse(json['rating']) ?? 0.0;
+        rating = double.tryParse(json['rating'] as String) ?? 0.0;
       }
     }
     
-    // Handle review_count which might be String, int, or null
+    // Handle review_count which might be String, int, double, or null
     int reviewCount = 0;
     if (json['review_count'] != null) {
       if (json['review_count'] is int) {
-        reviewCount = json['review_count'];
+        reviewCount = json['review_count'] as int;
       } else if (json['review_count'] is double) {
         reviewCount = (json['review_count'] as double).toInt();
       } else if (json['review_count'] is String) {
-        // Try to parse as double first, then convert to int
-        final parsed = double.tryParse(json['review_count']);
+        final parsed = double.tryParse(json['review_count'] as String);
         if (parsed != null) {
           reviewCount = parsed.toInt();
         } else {
-          // Try parsing as int directly
-          reviewCount = int.tryParse(json['review_count']) ?? 0;
+          reviewCount = int.tryParse(json['review_count'] as String) ?? 0;
         }
       }
     }
     
     return User(
       id: json['id']?.toString() ?? '',
-      name: json['name'] ?? '',
-      email: json['email'] ?? '',
-      phone: json['phone'] ?? '',
+      name: json['name']?.toString() ?? '',
+      email: json['email']?.toString() ?? '',
+      phone: json['phone']?.toString() ?? '',
       role: role,
-      profileImage: json['profile_image'],
-      location: json['location'],
+      profileImage: ApiService.getFullImageUrl(json['profile_image']?.toString()),
+      location: json['location']?.toString(),
       joinedAt: json['created_at'] != null 
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
           : DateTime.now(),
       isVerified: isVerified,
+      isFeatured: isFeatured,
       rating: rating,
       reviewCount: reviewCount,
     );
@@ -383,6 +466,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
       location: user.location,
       joinedAt: user.joinedAt,
       isVerified: user.isVerified,
+      isFeatured: user.isFeatured,
       rating: user.rating,
       reviewCount: user.reviewCount,
       title: '',
@@ -439,6 +523,48 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
       }
     }
     
+    // Handle requiredSkills - could be List, String (JSON encoded), or null
+    List<String> requiredSkills = [];
+    if (json['required_skills'] != null) {
+      if (json['required_skills'] is List) {
+        requiredSkills = List<String>.from(json['required_skills']);
+      } else if (json['required_skills'] is String) {
+        try {
+          final parsed = jsonDecode(json['required_skills']) as List<dynamic>;
+          requiredSkills = parsed.map((e) => e.toString()).toList();
+        } catch (e) {
+          requiredSkills = [json['required_skills']];
+        }
+      }
+    }
+    
+    // Handle attachments - could be List, String (JSON encoded), or null
+    List<String> attachments = [];
+    if (json['attachments'] != null) {
+      if (json['attachments'] is List) {
+        attachments = List<String>.from(json['attachments']);
+      } else if (json['attachments'] is String) {
+        try {
+          final parsed = jsonDecode(json['attachments']) as List<dynamic>;
+          attachments = parsed.map((e) => e.toString()).toList();
+        } catch (e) {
+          attachments = [json['attachments']];
+        }
+      }
+    }
+    
+      // Handle is_featured which might be int, bool, or null
+    bool isFeatured = false;
+    if (json['is_featured'] != null) {
+      if (json['is_featured'] is bool) {
+        isFeatured = json['is_featured'] as bool;
+      } else if (json['is_featured'] is int) {
+        isFeatured = (json['is_featured'] as int) == 1;
+      } else if (json['is_featured'] is String) {
+        isFeatured = json['is_featured'] == '1' || json['is_featured'].toLowerCase() == 'true';
+      }
+    }
+    
     return Job(
       id: json['unique_id'] ?? json['id']?.toString() ?? '',
       title: json['title'] ?? '',
@@ -454,9 +580,9 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
           ? DateTime.tryParse(json['deadline']) 
           : null,
       status: status,
-      requiredSkills: List<String>.from(json['required_skills'] ?? []),
-      attachments: List<String>.from(json['attachments'] ?? []),
-      isFeatured: json['is_featured'] ?? false,
+      requiredSkills: requiredSkills,
+      attachments: attachments,
+      isFeatured: isFeatured,
       applicationsCount: json['applications_count'] ?? 0,
     );
   }
@@ -473,6 +599,18 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
   }
   
   AppNotification _parseNotification(Map<String, dynamic> json) {
+    // Handle is_read which might be int, bool, or null
+    bool isRead = false;
+    if (json['is_read'] != null) {
+      if (json['is_read'] is bool) {
+        isRead = json['is_read'] as bool;
+      } else if (json['is_read'] is int) {
+        isRead = (json['is_read'] as int) == 1;
+      } else if (json['is_read'] is String) {
+        isRead = json['is_read'] == '1' || json['is_read'].toLowerCase() == 'true';
+      }
+    }
+    
     return AppNotification(
       id: json['id']?.toString() ?? '',
       userId: json['user_id']?.toString() ?? '',
@@ -481,8 +619,34 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
       timestamp: json['created_at'] != null 
           ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
           : DateTime.now(),
-      isRead: json['is_read'] ?? false,
+      isRead: isRead,
       actionId: json['action_id']?.toString(),
+      actionType: json['action_type'],
+    );
+  }
+  
+  ContactMessage _parseContactMessage(Map<String, dynamic> json) {
+    // Handle is_read which might be int, bool, or null
+    bool isRead = false;
+    if (json['is_read'] != null) {
+      if (json['is_read'] is bool) {
+        isRead = json['is_read'] as bool;
+      } else if (json['is_read'] is int) {
+        isRead = (json['is_read'] as int) == 1;
+      } else if (json['is_read'] is String) {
+        isRead = json['is_read'] == '1' || json['is_read'].toLowerCase() == 'true';
+      }
+    }
+    
+    return ContactMessage(
+      id: json['id']?.toString() ?? '',
+      userId: json['user_id']?.toString() ?? '',
+      title: json['title'] ?? '',
+      body: json['body'] ?? '',
+      timestamp: json['created_at'] != null 
+          ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+          : DateTime.now(),
+      isRead: isRead,
       actionType: json['action_type'],
     );
   }
@@ -490,6 +654,51 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
   String _formatCurrency(double amount) {
     final formatter = NumberFormat.currency(symbol: 'KSh ', decimalDigits: 0);
     return formatter.format(amount);
+  }
+  
+  String _formatActivityTimestamp(String timestamp) {
+    if (timestamp.isEmpty) return '';
+    
+    try {
+      final dateTime = DateTime.tryParse(timestamp);
+      if (dateTime == null) return timestamp;
+      
+      final now = DateTime.now();
+      final difference = now.difference(dateTime);
+      
+      if (difference.inMinutes < 1) {
+        return 'Just now';
+      } else if (difference.inMinutes < 60) {
+        return '${difference.inMinutes} min ago';
+      } else if (difference.inHours < 24) {
+        return '${difference.inHours} hour${difference.inHours > 1 ? 's' : ''} ago';
+      } else if (difference.inDays < 7) {
+        return '${difference.inDays} day${difference.inDays > 1 ? 's' : ''} ago';
+      } else {
+        return '${dateTime.day}/${dateTime.month}/${dateTime.year}';
+      }
+    } catch (e) {
+      return timestamp;
+    }
+  }
+  
+  IconData _getActivityIcon(String iconName) {
+    switch (iconName) {
+      case 'person_add':
+        return Icons.person_add;
+      case 'work':
+        return Icons.work;
+      case 'assignment':
+        return Icons.assignment;
+      case 'check_circle':
+        return Icons.check_circle;
+      case 'message':
+        return Icons.message;
+      case 'category':
+        return Icons.category;
+      default:
+        return Icons.info;
+    }
   }
   
   @override
@@ -663,7 +872,6 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
                   index: 1,
                   icon: Icons.people,
                   label: 'User Management',
-                  badge: _pendingFundis.length,
                 ),
                 _buildSidebarItem(
                   index: 2,
@@ -673,34 +881,69 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
                 ),
                 _buildSidebarItem(
                   index: 3,
-                  icon: Icons.pending_actions,
-                  label: 'Fundi Approval',
-                  badge: _pendingFundis.length,
-                ),
-                _buildSidebarItem(
-                  index: 4,
-                  icon: Icons.star,
-                  label: 'Featured Content',
-                ),
-                _buildSidebarItem(
-                  index: 5,
                   icon: Icons.category,
                   label: 'Categories',
                 ),
                 _buildSidebarItem(
                   index: 6,
-                  icon: Icons.analytics,
-                  label: 'Analytics',
+                  icon: Icons.contact_mail,
+                  label: 'Contact Us',
+                  badge: _contactMessages.isNotEmpty ? _contactMessages.length : null,
                 ),
                 _buildSidebarItem(
-                  index: 7,
+                  index: 4,
                   icon: Icons.person,
                   label: 'Profile',
                 ),
                 _buildSidebarItem(
-                  index: 8,
+                  index: 5,
                   icon: Icons.settings,
                   label: 'Settings',
+                ),
+                const SizedBox(height: 16),
+                // View Site link
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () {
+                      // Navigate to homepage
+                      Navigator.of(context).pushReplacementNamed('/');
+                    },
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: _isSidebarExpanded ? 20 : 16,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFB87333).withOpacity(0.1),
+                        border: Border(
+                          left: BorderSide(color: const Color(0xFFB87333), width: 3),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.launch,
+                            color: const Color(0xFFB87333),
+                            size: 20,
+                          ),
+                          if (_isSidebarExpanded) ...[
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'View Site',
+                                style: TextStyle(
+                                  color: const Color(0xFFB87333),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -952,9 +1195,9 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
             ],
             onSelected: (value) {
               if (value == 'profile') {
-                setState(() => _selectedIndex = 7);
+                setState(() => _selectedIndex = 4);
               } else if (value == 'settings') {
-                setState(() => _selectedIndex = 8);
+                setState(() => _selectedIndex = 5);
               } else if (value == 'logout') {
                 _showLogoutConfirmation();
               }
@@ -997,17 +1240,13 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
       case 2:
         return _buildJobManagement(isMobile, isTablet);
       case 3:
-        return _buildFundiApproval(isMobile);
-      case 4:
-        return _buildFeaturedContent(isMobile);
-      case 5:
         return _buildCategoryManagement(isMobile);
-      case 6:
-        return _buildAnalytics(isMobile, isTablet);
-      case 7:
+      case 4:
         return _buildProfile(isMobile);
-      case 8:
+      case 5:
         return _buildSettings(isMobile);
+      case 6:
+        return _buildContactMessages(isMobile);
       default:
         return _buildDashboard(isMobile, isTablet);
     }
@@ -1016,16 +1255,13 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
   // ==================== DASHBOARD ====================
   
   Widget _buildDashboard(bool isMobile, bool isTablet) {
-    // Calculate stats
-    int totalUsers = _allUsers.length;
-    int totalFundis = _allFundis.length;
-    int totalClients = _allClients.length;
-    int totalJobs = _allJobs.length;
-    int activeJobs = _allJobs.where((j) => j.status == JobStatus.inProgress).length;
-    int completedJobs = _allJobs.where((j) => j.status == JobStatus.completed).length;
-    double totalRevenue = _allJobs
-        .where((j) => j.status == JobStatus.completed)
-        .fold(0, (sum, job) => sum + job.budget);
+    // Use stats from API (already calculated from database)
+    // Calculate revenue from completed jobs in the jobs list
+    final completedJobList = _allJobs.where((j) => j.status == JobStatus.completed).toList();
+    double revenue = 0;
+    for (var job in completedJobList) {
+      revenue += job.budget;
+    }
 
     return SingleChildScrollView(
       padding: EdgeInsets.all(isMobile ? 12 : 24),
@@ -1063,7 +1299,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
             children: [
               StatsCard(
                 title: 'Total Users',
-                value: totalUsers.toString(),
+                value: _totalUsers.toString(),
                 icon: Icons.people,
                 color: Colors.blue,
                 change: 12.5,
@@ -1071,7 +1307,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
               ),
               StatsCard(
                 title: 'Total Fundis',
-                value: totalFundis.toString(),
+                value: _totalFundis.toString(),
                 icon: Icons.build,
                 color: const Color(0xFFB87333),
                 change: 8.3,
@@ -1079,7 +1315,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
               ),
               StatsCard(
                 title: 'Total Clients',
-                value: totalClients.toString(),
+                value: _totalClients.toString(),
                 icon: Icons.person,
                 color: Colors.green,
                 change: 15.2,
@@ -1087,7 +1323,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
               ),
               StatsCard(
                 title: 'Total Jobs',
-                value: totalJobs.toString(),
+                value: _totalJobs.toString(),
                 icon: Icons.work,
                 color: Colors.purple,
                 change: 5.7,
@@ -1095,25 +1331,19 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
               ),
               StatsCard(
                 title: 'Active Jobs',
-                value: activeJobs.toString(),
+                value: _activeJobs.toString(),
                 icon: Icons.trending_up,
                 color: Colors.orange,
               ),
               StatsCard(
                 title: 'Completed',
-                value: completedJobs.toString(),
+                value: _completedJobs.toString(),
                 icon: Icons.check_circle,
                 color: Colors.teal,
               ),
               StatsCard(
-                title: 'Pending Fundis',
-                value: _pendingFundis.length.toString(),
-                icon: Icons.pending_actions,
-                color: Colors.red,
-              ),
-              StatsCard(
                 title: 'Revenue',
-                value: _formatCurrency(totalRevenue),
+                value: _formatCurrency(revenue),
                 icon: Icons.attach_money,
                 color: Colors.indigo,
                 change: 22.8,
@@ -1157,41 +1387,41 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
                 ),
               ],
             ),
-            child: Column(
-              children: [
-                _buildActivityItem(
-                  'New fundi registered',
-                  'James Odhiambo just joined as an Electrician',
-                  '5 min ago',
-                  Icons.person_add,
-                  isMobile,
-                ),
-                const Divider(),
-                _buildActivityItem(
-                  'Job posted',
-                  'New plumbing job in Kilimani',
-                  '15 min ago',
-                  Icons.work,
-                  isMobile,
-                ),
-                const Divider(),
-                _buildActivityItem(
-                  'Application received',
-                  'David Kamau applied for a plumbing job',
-                  '1 hour ago',
-                  Icons.assignment,
-                  isMobile,
-                ),
-                const Divider(),
-                _buildActivityItem(
-                  'Job completed',
-                  'Electrical job in Westlands marked completed',
-                  '2 hours ago',
-                  Icons.check_circle,
-                  isMobile,
-                ),
-              ],
-            ),
+            child: _recentActivities.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        children: [
+                          Icon(Icons.history, size: 40, color: Colors.grey.shade300),
+                          const SizedBox(height: 8),
+                          Text(
+                            'No recent activity',
+                            style: TextStyle(color: Colors.grey.shade500),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : Column(
+                    children: _recentActivities.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final activity = entry.value;
+                      final isLast = index == _recentActivities.length - 1;
+                      return Column(
+                        children: [
+                          _buildActivityItem(
+                            activity['title']?.toString() ?? '',
+                            activity['description']?.toString() ?? '',
+                            _formatActivityTimestamp(activity['timestamp']?.toString() ?? ''),
+                            _getActivityIcon(activity['icon']?.toString() ?? 'info'),
+                            isMobile,
+                          ),
+                          if (!isLast) const Divider(),
+                        ],
+                      );
+                    }).toList(),
+                  ),
           ),
         ],
       ),
@@ -1565,6 +1795,12 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            // View Profile button
+                            IconButton(
+                              icon: const Icon(Icons.person, color: Colors.blue),
+                              onPressed: () => _showUserProfileModal(user),
+                              tooltip: 'View Profile',
+                            ),
                             // Message button
                             IconButton(
                               icon: const Icon(Icons.message, color: Color(0xFFB87333)),
@@ -1650,9 +1886,38 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
             ),
             itemCount: filteredJobs.length,
             itemBuilder: (context, index) {
-              return JobCard(
-                job: filteredJobs[index],
-                onTap: () => _showJobDetails(filteredJobs[index]),
+              final job = filteredJobs[index];
+              return Stack(
+                children: [
+                  JobCard(
+                    job: job,
+                    onTap: () => _showJobDetails(job),
+                  ),
+                  // Delete button
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.1),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: IconButton(
+                        icon: Icon(Icons.delete_outline, color: Colors.red.shade400, size: 20),
+                        onPressed: () => _showDeleteJobConfirmation(job),
+                        tooltip: 'Delete Job',
+                        constraints: const BoxConstraints(),
+                        padding: const EdgeInsets.all(8),
+                      ),
+                    ),
+                  ),
+                ],
               );
             },
           ),
@@ -1908,8 +2173,13 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
   
   Widget _buildFeaturedContent(bool isMobile) {
     // Filter featured from API data
-    List<Fundi> featuredFundis = _allFundis.where((f) => f.isVerified).take(6).toList();
+    List<Fundi> featuredFundis = _allFundis.where((f) => f.isFeatured).toList();
     List<Job> featuredJobs = _allJobs.where((j) => j.isFeatured).toList();
+
+    // Get non-featured fundis for selection
+    List<Fundi> availableFundis = _allFundis.where((f) => f.isVerified && !f.isFeatured).toList();
+    // Get non-featured jobs for selection
+    List<Job> availableJobs = _allJobs.where((j) => !j.isFeatured).toList();
 
     return SingleChildScrollView(
       padding: EdgeInsets.all(isMobile ? 16 : 24),
@@ -1944,6 +2214,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
                   Icons.person_add,
                   () {
                     // Show fundi selection modal
+                    _showAddFeaturedFundiModal(availableFundis);
                   },
                 );
               }
@@ -1981,6 +2252,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
                   Icons.add_circle_outline,
                   () {
                     // Show job selection modal
+                    _showAddFeaturedJobModal(availableJobs);
                   },
                 );
               }
@@ -2014,7 +2286,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
               ClipRRect(
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
                 child: CachedNetworkImage(
-                  imageUrl: fundi.profileImage ?? 'https://randomuser.me/api/portraits/men/1.jpg',
+                  imageUrl: fundi.profileImage ?? 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150',
                   height: 100,
                   width: double.infinity,
                   fit: BoxFit.cover,
@@ -2077,7 +2349,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
               child: IconButton(
                 icon: const Icon(Icons.close, size: 16),
                 onPressed: () {
-                  _showRemoveFeaturedConfirmation('fundi', fundi.name);
+                  _showRemoveFeaturedConfirmation('fundi', fundi.name, fundi: fundi);
                 },
               ),
             ),
@@ -2189,7 +2461,7 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
               child: IconButton(
                 icon: const Icon(Icons.close, size: 16),
                 onPressed: () {
-                  _showRemoveFeaturedConfirmation('job', job.title);
+                  _showRemoveFeaturedConfirmation('job', job.title, job: job);
                 },
               ),
             ),
@@ -2316,14 +2588,33 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
                 ),
                 child: ListTile(
                   leading: Container(
-                    padding: const EdgeInsets.all(8),
+                    width: 48,
+                    height: 48,
                     decoration: BoxDecoration(
                       color: category.color.withOpacity(0.1),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text(
-                      category.icon,
-                      style: const TextStyle(fontSize: 20),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: category.icon.startsWith('http') || category.icon.startsWith('/uploads')
+                          ? CachedNetworkImage(
+                              imageUrl: category.icon.startsWith('http') 
+                                  ? category.icon 
+                                  : 'http://localhost${category.icon}',
+                              fit: BoxFit.cover,
+                              placeholder: (context, url) => Center(
+                                child: Text(category.icon, style: const TextStyle(fontSize: 20)),
+                              ),
+                              errorWidget: (context, url, error) => Center(
+                                child: Text(category.icon, style: const TextStyle(fontSize: 20)),
+                              ),
+                            )
+                          : Center(
+                              child: Text(
+                                category.icon,
+                                style: const TextStyle(fontSize: 20),
+                              ),
+                            ),
                     ),
                   ),
                   title: Text(
@@ -3121,6 +3412,255 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
     );
   }
   
+  // ==================== CONTACT MESSAGES ====================
+  
+  Widget _buildContactMessages(bool isMobile) {
+    if (_isLoadingData) {
+      return const Center(
+        child: CircularProgressIndicator(
+          color: Color(0xFFB87333),
+        ),
+      );
+    }
+    
+    if (_contactMessages.isEmpty) {
+      return _buildEmptyState(
+        icon: Icons.contact_mail,
+        title: 'No Contact Messages',
+        message: 'Messages from the website contact form will appear here',
+      );
+    }
+    
+    return SingleChildScrollView(
+      padding: EdgeInsets.all(isMobile ? 16 : 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                'Contact Messages',
+                style: TextStyle(
+                  fontSize: isMobile ? 18 : 24,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFF2C2C2C),
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFB87333).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '${_contactMessages.length} messages',
+                  style: const TextStyle(
+                    color: Color(0xFFB87333),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Messages from the website contact form',
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey.shade600,
+            ),
+          ),
+          const SizedBox(height: 24),
+          
+          // Messages list
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _contactMessages.length,
+            itemBuilder: (context, index) {
+              final message = _contactMessages[index];
+              return Container(
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.05),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 16 : 20,
+                    vertical: 8,
+                  ),
+                  childrenPadding: EdgeInsets.all(isMobile ? 16 : 20),
+                  leading: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: message.isRead 
+                          ? Colors.grey.shade100 
+                          : const Color(0xFFB87333).withOpacity(0.1),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.mail,
+                      color: message.isRead 
+                          ? Colors.grey.shade400 
+                          : const Color(0xFFB87333),
+                    ),
+                  ),
+                  title: Text(
+                    message.title,
+                    style: TextStyle(
+                      fontWeight: message.isRead ? FontWeight.normal : FontWeight.bold,
+                      color: const Color(0xFF2C2C2C),
+                      fontSize: 15,
+                    ),
+                  ),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      _formatTimestamp(message.timestamp),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
+                  ),
+                  trailing: message.isRead 
+                      ? null 
+                      : Container(
+                          width: 10,
+                          height: 10,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFB87333),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                  children: [
+                    // Message body
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        message.body,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade700,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    
+                    // Reply button
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            // Extract email from message body and reply
+                            _showReplyDialog(message);
+                          },
+                          icon: const Icon(Icons.reply, size: 18),
+                          label: const Text('Reply via Email'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFB87333),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+  
+  void _showReplyDialog(ContactMessage message) {
+    // Extract email from the message body
+    String? replyEmail;
+    final emailRegex = RegExp(r'[\w\.-]+@[\w\.-]+\.\w+');
+    final match = emailRegex.firstMatch(message.body);
+    if (match != null) {
+      replyEmail = match.group(0);
+    }
+    
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reply to Contact Message'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (replyEmail != null) ...[
+              Text(
+                'Reply to: $replyEmail',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            const Text(
+              'This will open your email client to reply to the sender.',
+              style: TextStyle(fontSize: 14),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          if (replyEmail != null)
+            PrimaryButton(
+              text: 'Open Email',
+              onPressed: () {
+                Navigator.pop(context);
+                // Open email client
+                // ignore: avoid_print
+                print('Opening email to: $replyEmail');
+              },
+              height: 40,
+            ),
+        ],
+      ),
+    );
+  }
+  
+  String _formatTimestamp(DateTime timestamp) {
+    final now = DateTime.now();
+    final difference = now.difference(timestamp);
+    
+    if (difference.inDays > 7) {
+      return '${timestamp.day}/${timestamp.month}/${timestamp.year}';
+    } else if (difference.inDays > 0) {
+      return '${difference.inDays} day${difference.inDays > 1 ? 's' : ''} ago';
+    } else if (difference.inHours > 0) {
+      return '${difference.inHours} hour${difference.inHours > 1 ? 's' : ''} ago';
+    } else if (difference.inMinutes > 0) {
+      return '${difference.inMinutes} minute${difference.inMinutes > 1 ? 's' : ''} ago';
+    } else {
+      return 'Just now';
+    }
+  }
+  
   // ==================== HELPER WIDGETS ====================
   
   Widget _buildFilterChip(String label, bool isSelected, VoidCallback onTap) {
@@ -3240,12 +3780,10 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
       'Dashboard',
       'User Management',
       'Job Management',
-      'Fundi Approval',
-      'Featured Content',
       'Categories',
-      'Analytics',
       'Profile',
       'Settings',
+      'Contact Messages',
     ];
     return titles[_selectedIndex];
   }
@@ -3262,140 +3800,412 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
   void _showAddCategoryModal() {
     final nameController = TextEditingController();
     final iconController = TextEditingController();
+    String? selectedImagePath;
     
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add Category'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(
-                labelText: 'Category Name',
-                hintText: 'e.g., Plumbing',
-              ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add Category'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Category Name',
+                    hintText: 'e.g., Plumbing',
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'Category Icon',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF2C2C2C),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                
+                // Mobile: Show image picker
+                if (!kIsWeb) ...[
+                  // Image preview
+                  if (selectedImagePath != null)
+                    Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.file(
+                          File(selectedImagePath!),
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: Icon(
+                        Icons.add_photo_alternate,
+                        size: 40,
+                        color: Colors.grey.shade400,
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  // Image picker buttons
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final XFile? image = await _imagePicker.pickImage(
+                            source: ImageSource.gallery,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                          );
+                          if (image != null) {
+                            setDialogState(() {
+                              selectedImagePath = image.path;
+                              iconController.clear(); // Clear emoji when image selected
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.photo_library),
+                        label: const Text('Gallery'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final XFile? image = await _imagePicker.pickImage(
+                            source: ImageSource.camera,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                          );
+                          if (image != null) {
+                            setDialogState(() {
+                              selectedImagePath = image.path;
+                              iconController.clear(); // Clear emoji when image selected
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.camera_alt),
+                        label: const Text('Camera'),
+                      ),
+                    ],
+                  ),
+                ],
+                
+                // Web: Show emoji input
+                if (kIsWeb) ...[
+                  TextField(
+                    controller: iconController,
+                    decoration: const InputDecoration(
+                      labelText: 'Icon (Emoji)',
+                      hintText: 'e.g., 🔧',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Enter an emoji to use as the category icon',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: iconController,
-              decoration: const InputDecoration(
-                labelText: 'Icon',
-                hintText: 'Enter emoji (e.g., 🔧)',
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            PrimaryButton(
+              text: 'Add',
+              onPressed: () async {
+                if (nameController.text.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Please enter a category name'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+                
+                Navigator.pop(context);
+                
+                // Use image path if selected, otherwise use emoji
+                String? icon = selectedImagePath;
+                if (icon == null && iconController.text.isNotEmpty) {
+                  icon = iconController.text; // Use emoji on web
+                }
+                
+                // Call API to create category
+                final response = await ApiService.createCategory(
+                  name: nameController.text,
+                  description: '',
+                  icon: icon ?? '🔧', // Default emoji
+                );
+                
+                if (response.success) {
+                  _loadData();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Category added successfully'),
+                      backgroundColor: Color(0xFFB87333),
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Failed to add category: ${response.message}'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              },
+              height: 40,
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          PrimaryButton(
-            text: 'Add',
-            onPressed: () async {
-              if (nameController.text.isEmpty) return;
-              
-              Navigator.pop(context);
-              
-              // Call API to create category
-              final response = await ApiService.createCategory(
-                name: nameController.text,
-                description: '',
-                icon: iconController.text.isNotEmpty ? iconController.text : '🔧',
-              );
-              
-              if (response.success) {
-                _loadData();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Category added successfully'),
-                    backgroundColor: Color(0xFFB87333),
-                  ),
-                );
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Failed to add category: ${response.message}'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-              }
-            },
-            height: 40,
-          ),
-        ],
       ),
     );
   }
   
   void _showEditCategoryModal(Category category) {
     final nameController = TextEditingController(text: category.name);
-    final iconController = TextEditingController(text: category.icon);
+    final iconController = TextEditingController();
+    String? selectedImagePath;
+    String? existingIconUrl;
+    
+    // If the icon is a URL (not an emoji), store it
+    if (category.icon.startsWith('http')) {
+      existingIconUrl = category.icon;
+    }
     
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit Category'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(
-                labelText: 'Category Name',
-              ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Edit Category'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Category Name',
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'Category Icon',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF2C2C2C),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                
+                // Mobile: Show image picker
+                if (!kIsWeb) ...[
+                  // Image preview - show new selection, existing URL, or placeholder
+                  if (selectedImagePath != null)
+                    Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.file(
+                          File(selectedImagePath!),
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    )
+                  else if (existingIconUrl != null)
+                    Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: CachedNetworkImage(
+                          imageUrl: existingIconUrl,
+                          fit: BoxFit.cover,
+                          placeholder: (context, url) => Container(
+                            color: Colors.grey.shade200,
+                            child: const CircularProgressIndicator(),
+                          ),
+                          errorWidget: (context, url, error) => Container(
+                            color: Colors.grey.shade200,
+                            child: const Icon(Icons.image, color: Colors.grey),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: Center(
+                        child: Text(
+                          category.icon,
+                          style: const TextStyle(fontSize: 40),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  // Image picker buttons
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final XFile? image = await _imagePicker.pickImage(
+                            source: ImageSource.gallery,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                          );
+                          if (image != null) {
+                            setDialogState(() {
+                              selectedImagePath = image.path;
+                              iconController.clear(); // Clear emoji when image selected
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.photo_library),
+                        label: const Text('Gallery'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final XFile? image = await _imagePicker.pickImage(
+                            source: ImageSource.camera,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                          );
+                          if (image != null) {
+                            setDialogState(() {
+                              selectedImagePath = image.path;
+                              iconController.clear(); // Clear emoji when image selected
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.camera_alt),
+                        label: const Text('Camera'),
+                      ),
+                    ],
+                  ),
+                ],
+                
+                // Web: Show emoji input
+                if (kIsWeb) ...[
+                  // Show current icon if exists
+                  if (category.icon.isNotEmpty)
+                    Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: Center(
+                        child: Text(
+                          category.icon,
+                          style: const TextStyle(fontSize: 48),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: iconController,
+                    decoration: const InputDecoration(
+                      labelText: 'New Icon (Emoji)',
+                      hintText: 'e.g., 🔧',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Enter an emoji to replace the current icon',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: iconController,
-              decoration: const InputDecoration(
-                labelText: 'Icon',
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            PrimaryButton(
+              text: 'Save',
+              onPressed: () async {
+                if (nameController.text.isEmpty) return;
+                
+                Navigator.pop(context);
+                
+                // Use image path if selected, otherwise use emoji if entered on web
+                String? icon = selectedImagePath;
+                if (icon == null && iconController.text.isNotEmpty) {
+                  icon = iconController.text; // Use emoji on web
+                }
+                
+                // Call API to update category
+                final response = await ApiService.updateCategory(
+                  categoryId: category.id,
+                  name: nameController.text,
+                  description: '',
+                  icon: icon, // Can be image path, emoji, or null (keep existing)
+                );
+                
+                if (response.success) {
+                  _loadData();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Category updated successfully'),
+                      backgroundColor: Color(0xFFB87333),
+                    ),
+                  );
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Failed to update: ${response.message}'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              },
+              height: 40,
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          PrimaryButton(
-            text: 'Save',
-            onPressed: () async {
-              if (nameController.text.isEmpty) return;
-              
-              Navigator.pop(context);
-              
-              // Call API to update category
-              final response = await ApiService.updateCategory(
-                categoryId: category.id,
-                name: nameController.text,
-                description: '',
-                icon: iconController.text.isNotEmpty ? iconController.text : '🔧',
-              );
-              
-              if (response.success) {
-                _loadData();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Category updated successfully'),
-                    backgroundColor: Color(0xFFB87333),
-                  ),
-                );
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Failed to update: ${response.message}'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-              }
-            },
-            height: 40,
-          ),
-        ],
       ),
     );
   }
@@ -3498,20 +4308,419 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
     );
   }
   
-  void _showRemoveFeaturedConfirmation(String type, String name) {
+  void _showRemoveFeaturedConfirmation(String type, String name, {Fundi? fundi, Job? job}) {
     context.showConfirmationModal(
       title: 'Remove Featured',
       message: 'Are you sure you want to remove this $type from featured?',
       confirmText: 'REMOVE',
       cancelText: 'CANCEL',
-      onConfirm: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$name removed from featured'),
-            backgroundColor: const Color(0xFFB87333),
-          ),
-        );
+      onConfirm: () async {
+        // Call API to remove featured status
+        bool success = false;
+        
+        if (type == 'fundi' && fundi != null) {
+          final response = await ApiService.updateUserFeatured(
+            userId: fundi.id,
+            isFeatured: false,
+          );
+          success = response.success;
+          
+          if (success) {
+            setState(() {
+              // Update local state - remove from featured list
+              _allFundis = _allFundis.where((f) => f.id != fundi.id).toList();
+            });
+          }
+        } else if (type == 'job' && job != null) {
+          final response = await ApiService.updateJobFeatured(
+            jobId: job.id,
+            isFeatured: false,
+          );
+          success = response.success;
+          
+          if (success) {
+            setState(() {
+              // Update local state - remove from featured list
+              _allJobs = _allJobs.where((j) => j.id != job.id).toList();
+            });
+          }
+        }
+        
+        if (success) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$name removed from featured'),
+              backgroundColor: const Color(0xFFB87333),
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Failed to remove from featured'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
       },
+    );
+  }
+  
+  void _showAddFeaturedFundiModal(List<Fundi> availableFundis) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        height: MediaQuery.of(context).size.height * 0.7,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.2),
+              blurRadius: 20,
+              offset: const Offset(0, -5),
+            ),
+          ],
+        ),
+        child: Column(
+          children: [
+            // Handle bar
+            Container(
+              margin: const EdgeInsets.only(top: 12),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            // Header
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  const Text(
+                    'Add Featured Fundi',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF2C2C2C),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                    splashRadius: 20,
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            // Fundis list
+            Expanded(
+              child: availableFundis.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.person_add, size: 48, color: Colors.grey.shade300),
+                          const SizedBox(height: 16),
+                          Text(
+                            'No fundis available',
+                            style: TextStyle(color: Colors.grey.shade500),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'All verified fundis are already featured',
+                            style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: availableFundis.length,
+                      itemBuilder: (context, index) {
+                        final fundi = availableFundis[index];
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            leading: CircleAvatar(
+                              radius: 24,
+                              backgroundImage: fundi.profileImage != null
+                                  ? CachedNetworkImageProvider(fundi.profileImage!)
+                                  : null,
+                              backgroundColor: const Color(0xFFB87333).withOpacity(0.1),
+                              child: fundi.profileImage == null
+                                  ? Text(fundi.name[0], style: const TextStyle(color: Color(0xFFB87333)))
+                                  : null,
+                            ),
+                            title: Text(
+                              fundi.name,
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            subtitle: Text(fundi.title),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.add_circle, color: Color(0xFFB87333)),
+                              onPressed: () async {
+                                // Call API to feature this fundi
+                                final response = await ApiService.updateUserFeatured(
+                                  userId: fundi.id,
+                                  isFeatured: true,
+                                );
+                                
+                                if (response.success) {
+                                  setState(() {
+                                    // Refresh featured list
+                                    _allFundis = _allFundis.map((f) {
+                                      if (f.id == fundi.id) {
+                                        return Fundi(
+                                          id: f.id,
+                                          name: f.name,
+                                          email: f.email,
+                                          phone: f.phone,
+                                          profileImage: f.profileImage,
+                                          location: f.location,
+                                          joinedAt: f.joinedAt,
+                                          isVerified: f.isVerified,
+                                          isFeatured: true,
+                                          rating: f.rating,
+                                          reviewCount: f.reviewCount,
+                                          title: f.title,
+                                          bio: f.bio,
+                                          skills: f.skills,
+                                          certifications: f.certifications,
+                                          hourlyRate: f.hourlyRate,
+                                          jobsCompleted: f.jobsCompleted,
+                                          earnings: f.earnings,
+                                          isAvailable: f.isAvailable,
+                                          languages: f.languages,
+                                        );
+                                      }
+                                      return f;
+                                    }).toList();
+                                  });
+                                  
+                                  Navigator.pop(context);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('${fundi.name} added to featured'),
+                                      backgroundColor: const Color(0xFFB87333),
+                                    ),
+                                  );
+                                } else {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Failed: ${response.message}'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+  
+  void _showAddFeaturedJobModal(List<Job> availableJobs) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        height: MediaQuery.of(context).size.height * 0.7,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.2),
+              blurRadius: 20,
+              offset: const Offset(0, -5),
+            ),
+          ],
+        ),
+        child: Column(
+          children: [
+            // Handle bar
+            Container(
+              margin: const EdgeInsets.only(top: 12),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            // Header
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  const Text(
+                    'Add Featured Job',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF2C2C2C),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                    splashRadius: 20,
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            // Jobs list
+            Expanded(
+              child: availableJobs.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.work_off, size: 48, color: Colors.grey.shade300),
+                          const SizedBox(height: 16),
+                          Text(
+                            'No jobs available',
+                            style: TextStyle(color: Colors.grey.shade500),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'All jobs are already featured',
+                            style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: availableJobs.length,
+                      itemBuilder: (context, index) {
+                        final job = availableJobs[index];
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            title: Text(
+                              job.title,
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  job.description,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                                ),
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    Text(
+                                      _formatCurrency(job.budget),
+                                      style: const TextStyle(
+                                        color: Color(0xFFB87333),
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Icon(Icons.location_on, size: 12, color: Colors.grey.shade400),
+                                    Text(
+                                      job.location,
+                                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.add_circle, color: Color(0xFFB87333)),
+                              onPressed: () async {
+                                // Call API to feature this job
+                                final response = await ApiService.updateJobFeatured(
+                                  jobId: job.id,
+                                  isFeatured: true,
+                                );
+                                
+                                if (response.success) {
+                                  setState(() {
+                                    // Refresh featured list
+                                    _allJobs = _allJobs.map((j) {
+                                      if (j.id == job.id) {
+                                        return Job(
+                                          id: j.id,
+                                          title: j.title,
+                                          description: j.description,
+                                          categoryId: j.categoryId,
+                                          clientId: j.clientId,
+                                          assignedFundiId: j.assignedFundiId,
+                                          budget: j.budget,
+                                          location: j.location,
+                                          postedAt: j.postedAt,
+                                          deadline: j.deadline,
+                                          status: j.status,
+                                          requiredSkills: j.requiredSkills,
+                                          attachments: j.attachments,
+                                          isFeatured: true,
+                                          applicationsCount: j.applicationsCount,
+                                        );
+                                      }
+                                      return j;
+                                    }).toList();
+                                  });
+                                  
+                                  Navigator.pop(context);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('${job.title} added to featured'),
+                                      backgroundColor: const Color(0xFFB87333),
+                                    ),
+                                  );
+                                } else {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Failed: ${response.message}'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
   
@@ -3577,12 +4786,54 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
     );
   }
   
+  void _showDeleteJobConfirmation(Job job) {
+    context.showConfirmationModal(
+      title: 'Delete Job',
+      message: 'Are you sure you want to delete "${job.title}"? This action cannot be undone.',
+      confirmText: 'DELETE',
+      cancelText: 'CANCEL',
+      onConfirm: () async {
+        // Call API to delete job
+        final response = await ApiService.deleteJob(job.id);
+        
+        if (response.success) {
+          setState(() {
+            _allJobs.remove(job);
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('"${job.title}" has been deleted'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to delete: ${response.message}'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      },
+      isDestructive: true,
+    );
+  }
+  
   void _showMessageModal(User user) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (context) => AdminMessageModal(user: user),
+    );
+  }
+  
+  void _showUserProfileModal(User user) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => _UserProfileModal(user: user),
     );
   }
   
@@ -3599,11 +4850,210 @@ class _AdminDashboardState extends State<AdminDashboard> with TickerProviderStat
         // Clear local session
         ApiService.clearSession();
         
-        // Navigate to login
+        // Navigate to home page
         if (mounted) {
-          Navigator.of(context).pushReplacementNamed('/login');
+          Navigator.of(context).pushReplacementNamed('/');
         }
       },
     );
+  }
+}
+
+// ==================== USER PROFILE MODAL ====================
+
+class _UserProfileModal extends StatelessWidget {
+  final User user;
+
+  const _UserProfileModal({required this.user});
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = MediaQuery.of(context).size.width < 800;
+
+    return Container(
+      height: isMobile ? MediaQuery.of(context).size.height * 0.6 : 500,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.2),
+            blurRadius: 20,
+            offset: const Offset(0, -5),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Handle bar
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Colors.grey.shade300,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          
+          // Header
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              children: [
+                const Text(
+                  'User Profile',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF2C2C2C),
+                  ),
+                ),
+                const Spacer(),
+                RoleBadge(role: user.role),
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                  splashRadius: 20,
+                ),
+              ],
+            ),
+          ),
+          
+          const Divider(height: 1),
+          
+          // Content
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  // Avatar and name
+                  Center(
+                    child: Column(
+                      children: [
+                        CircleAvatar(
+                          radius: 50,
+                          backgroundImage: user.profileImage != null
+                              ? CachedNetworkImageProvider(user.profileImage!)
+                              : null,
+                          backgroundColor: const Color(0xFFB87333).withOpacity(0.1),
+                          child: user.profileImage == null
+                              ? Text(
+                                  user.name.isNotEmpty ? user.name[0].toUpperCase() : '?',
+                                  style: const TextStyle(
+                                    fontSize: 36,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFB87333),
+                                  ),
+                                )
+                              : null,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          user.name,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF2C2C2C),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        if (user.isVerified)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.green.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.verified, color: Colors.green, size: 14),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Verified',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.green,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  
+                  const SizedBox(height: 24),
+                  
+                  // Details
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      children: [
+                        _buildProfileRow(Icons.email, 'Email', user.email),
+                        const Divider(height: 24),
+                        _buildProfileRow(Icons.phone, 'Phone', user.phone.isNotEmpty ? user.phone : 'Not provided'),
+                        const Divider(height: 24),
+                        _buildProfileRow(Icons.location_on, 'Location', user.location?.isNotEmpty == true ? user.location! : 'Not provided'),
+                        const Divider(height: 24),
+                        _buildProfileRow(Icons.calendar_today, 'Joined', _formatDate(user.joinedAt)),
+                        if (user.rating > 0) ...[
+                          const Divider(height: 24),
+                          _buildProfileRow(Icons.star, 'Rating', '${user.rating.toStringAsFixed(1)} (${user.reviewCount} reviews)'),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfileRow(IconData icon, String label, String value) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: const Color(0xFFB87333)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.grey.shade500,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF2C2C2C),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatDate(DateTime date) {
+    return '${date.day}/${date.month}/${date.year}';
   }
 }

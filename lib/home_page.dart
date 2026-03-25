@@ -114,7 +114,7 @@ class _HomePageState extends State<HomePage> {
       name: f['name'] ?? '',
       email: f['email'] ?? '',
       phone: f['phone'] ?? '',
-      profileImage: f['profile_image'],
+      profileImage: ApiService.getFullImageUrl(f['profile_image']),
       location: f['location'],
       joinedAt: f['created_at'] != null ? DateTime.tryParse(f['created_at']) ?? DateTime.now() : DateTime.now(),
       // Handle is_verified and is_featured which might be int or bool
@@ -131,7 +131,7 @@ class _HomePageState extends State<HomePage> {
       hourlyRate: (f['hourly_rate'] ?? 0).toDouble(),
       jobsCompleted: f['jobs_completed'] ?? 0,
       earnings: (f['earnings'] ?? 0).toDouble(),
-      isAvailable: f['is_available'] ?? true,
+      isAvailable: _parseBool(f['is_available']),
       languages: List<String>.from(f['languages'] ?? ['English']),
     );
   }
@@ -150,8 +150,13 @@ class _HomePageState extends State<HomePage> {
       status: _parseJobStatus(j['status']),
       requiredSkills: List<String>.from(j['required_skills'] ?? []),
       attachments: List<String>.from(j['attachments'] ?? []),
-      isFeatured: j['is_featured'] ?? false,
+      isFeatured: _parseBool(j['is_featured']),
       applicationsCount: j['applications_count'] ?? 0,
+      // Client info from database
+      clientName: j['client_name'],
+      clientImage: ApiService.getFullImageUrl(j['client_image']),
+      clientRating: j['client_rating'] != null ? (j['client_rating'] is double ? j['client_rating'] : (j['client_rating'] is int ? (j['client_rating'] as int).toDouble() : double.tryParse(j['client_rating']?.toString() ?? '0') ?? 0.0)) : null,
+      clientReviewCount: j['client_review_count'],
     );
   }
   
@@ -826,7 +831,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: CachedNetworkImage(
-                    imageUrl: fundi.profileImage ?? 'https://randomuser.me/api/portraits/men/1.jpg',
+                    imageUrl: fundi.profileImage ?? 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150',
                     fit: BoxFit.cover,
                     placeholder: (context, url) => Container(
                       color: Colors.grey.shade200,
@@ -861,7 +866,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                     image: DecorationImage(
                       image: NetworkImage(
-                        fundi.profileImage ?? 'https://randomuser.me/api/portraits/men/1.jpg',
+                        fundi.profileImage ?? 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150',
                       ),
                       fit: BoxFit.cover,
                     ),
@@ -1087,8 +1092,8 @@ class _HomePageState extends State<HomePage> {
   }
   
   Widget _buildJobCard(Job job, bool isMobile) {
-    // Try to get client from mock data or use API data
-    final client = MockData.getClientById(job.clientId);
+    // Use client info from job if available (from API), otherwise fallback to MockData
+    final clientName = job.clientName ?? MockData.getClientById(job.clientId)?.name ?? 'Unknown';
     final category = _categories.isNotEmpty 
         ? _categories.firstWhere(
             (c) => c.id == job.categoryId, 
@@ -1098,17 +1103,6 @@ class _HomePageState extends State<HomePage> {
             (c) => c.id == job.categoryId,
             orElse: () => MockData.categories.first
           );
-    
-    // Get client name from job data if available
-    String clientName = client?.name ?? 'Unknown';
-    if (job.clientId.isEmpty && _jobs.isNotEmpty) {
-      // This is API data - try to find the job in our list
-      final jobData = _jobs.firstWhere(
-        (j) => j.id == job.id,
-        orElse: () => job,
-      );
-      // Use the title as fallback
-    }
     
     // Responsive sizing for compact mobile cards
     final padding = isMobile ? 10.0 : 16.0;
@@ -1169,7 +1163,7 @@ class _HomePageState extends State<HomePage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
-                            client?.name ?? 'Unknown',
+                            clientName,
                             style: TextStyle(
                               fontSize: clientSize,
                               color: Colors.grey.shade600,
@@ -1295,6 +1289,10 @@ class _HomePageState extends State<HomePage> {
   }
   
   void _showJobDetailsModal(Job job, bool isMobile) {
+    // Use client info from job if available (from API), otherwise fallback to MockData
+    final clientName = job.clientName ?? MockData.getClientById(job.clientId)?.name ?? 'Unknown';
+    final clientRating = job.clientRating ?? MockData.getClientById(job.clientId)?.rating ?? 0;
+    final clientReviewCount = job.clientReviewCount ?? MockData.getClientById(job.clientId)?.reviewCount ?? 0;
     final client = MockData.getClientById(job.clientId);
     final category = MockData.categories.firstWhere((c) => c.id == job.categoryId);
     
@@ -1422,7 +1420,7 @@ class _HomePageState extends State<HomePage> {
                             radius: 24,
                             backgroundColor: const Color(0xFFB87333).withOpacity(0.1),
                             child: Text(
-                              client?.name.split(' ').map((e) => e[0]).take(2).join() ?? '??',
+                              clientName.split(' ').map((e) => e.isNotEmpty ? e[0] : '').take(2).join(),
                               style: const TextStyle(
                                 color: Color(0xFFB87333),
                                 fontWeight: FontWeight.bold,
@@ -1442,7 +1440,7 @@ class _HomePageState extends State<HomePage> {
                                   ),
                                 ),
                                 Text(
-                                  client?.name ?? 'Unknown',
+                                  clientName,
                                   style: const TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w600,
@@ -1474,7 +1472,7 @@ class _HomePageState extends State<HomePage> {
                                   Icon(Icons.star, size: 14, color: Colors.amber.shade600),
                                   const SizedBox(width: 4),
                                   Text(
-                                    client?.rating.toString() ?? '0.0',
+                                    '${clientRating.toStringAsFixed(1)}',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w600,
                                       color: Color(0xFF2C2C2C),
@@ -1483,7 +1481,7 @@ class _HomePageState extends State<HomePage> {
                                 ],
                               ),
                               Text(
-                                '${client?.reviewCount ?? 0} reviews',
+                                '$clientReviewCount reviews',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: Colors.grey.shade500,

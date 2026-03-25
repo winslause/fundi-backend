@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'models.dart';
 import 'data.dart';
 import 'api_service.dart';
+import 'location_service.dart';
 
 class AuthModals {
   // Show Login Modal
@@ -182,6 +183,9 @@ class _LoginModalState extends State<LoginModal> with TickerProviderStateMixin {
           
           // Close login modal
           Navigator.pop(context);
+          
+          // Start location tracking after successful login
+          LocationService.startLocationTracking();
           
           // Navigate to appropriate dashboard based on user role
           String routeName;

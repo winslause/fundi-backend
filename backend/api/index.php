@@ -5,6 +5,10 @@
  * Returns JSON responses only
  */
 
+// Handle preflight requests early - use the universal cors handler
+require_once __DIR__ . '/cors_handler.php';
+require_once __DIR__ . '/config/helpers.php';
+
 // Set JSON content type
 header('Content-Type: application/json');
 
@@ -45,54 +49,70 @@ parse_str($_SERVER['QUERY_STRING'] ?? '', $queryParams);
 // Get request method
 $method = $_SERVER['REQUEST_METHOD'];
 
-// Simple router
+// Simple router - use array of arrays to allow multiple methods per route
 $routes = [
     // Auth routes
-    'auth/login' => ['file' => 'auth/login.php', 'method' => 'POST'],
-    'auth/logout' => ['file' => 'auth/logout.php', 'method' => 'POST'],
-    'auth/check_session' => ['file' => 'auth/check_session.php', 'method' => 'GET'],
-    'auth/signup' => ['file' => 'auth/signup.php', 'method' => 'POST'],
-    'auth/forgot_password' => ['file' => 'auth/forgot_password.php', 'method' => 'POST'],
-    'auth/reset_password' => ['file' => 'auth/reset_password.php', 'method' => 'POST'],
+    'auth/login' => ['file' => 'auth/login.php', 'methods' => ['POST']],
+    'auth/logout' => ['file' => 'auth/logout.php', 'methods' => ['POST']],
+    'auth/check_session' => ['file' => 'auth/check_session.php', 'methods' => ['GET']],
+    'auth/signup' => ['file' => 'auth/signup.php', 'methods' => ['POST']],
+    'auth/forgot_password' => ['file' => 'auth/forgot_password.php', 'methods' => ['POST']],
+    'auth/reset_password' => ['file' => 'auth/reset_password.php', 'methods' => ['POST']],
     
     // Fundi routes
-    'fundi/list' => ['file' => 'fundi/list.php', 'method' => 'GET'],
-    'fundi/dashboard' => ['file' => 'fundi/dashboard.php', 'method' => 'GET'],
+    'fundi/list' => ['file' => 'fundi/list.php', 'methods' => ['GET']],
+    'fundi/dashboard' => ['file' => 'fundi/dashboard.php', 'methods' => ['GET']],
+    'fundi/jobs' => ['file' => 'fundi/jobs.php', 'methods' => ['POST']],
+    'fundi/apply' => ['file' => 'fundi/apply.php', 'methods' => ['POST']],
+    'fundi/skills' => ['file' => 'fundi/skills.php', 'methods' => ['GET', 'PUT']],
+    
+    // Jobs routes (public)
+    'jobs/all' => ['file' => 'jobs/all.php', 'methods' => ['GET']],
     
     // Client routes
-    'client/dashboard' => ['file' => 'client/dashboard.php', 'method' => 'GET'],
+    'client/dashboard' => ['file' => 'client/dashboard.php', 'methods' => ['GET']],
+    'client/jobs' => ['file' => 'client/jobs.php', 'methods' => ['GET', 'POST']],
+    'client/applications' => ['file' => 'client/applications.php', 'methods' => ['POST', 'GET']],
     
     // Messages routes
-    'messages/send' => ['file' => 'messages/send.php', 'method' => 'POST'],
-    'messages/conversations' => ['file' => 'messages/conversations.php', 'method' => 'GET'],
-    'messages/get' => ['file' => 'messages/get.php', 'method' => 'GET'],
+    'messages/send' => ['file' => 'messages/send.php', 'methods' => ['POST']],
+    'messages/conversations' => ['file' => 'messages/conversations.php', 'methods' => ['GET']],
+    'messages/get' => ['file' => 'messages/get.php', 'methods' => ['GET']],
+    'messages/quotations' => ['file' => 'messages/quotations.php', 'methods' => ['GET', 'POST', 'PUT']],
     
     // User routes
-    'user/status' => ['file' => 'user/status.php', 'method' => 'POST'],
+    'user/status' => ['file' => 'user/status.php', 'methods' => ['POST', 'GET']],
+    'user/profile' => ['file' => 'user/profile.php', 'methods' => ['POST', 'PUT']],
+    'user/location' => ['file' => 'user/location.php', 'methods' => ['GET', 'POST']],
+    'user/review' => ['file' => 'user/review.php', 'methods' => ['GET', 'POST']],
     
     // Homepage route
-    'homepage/data' => ['file' => 'homepage/data.php', 'method' => 'GET'],
+    'homepage/data' => ['file' => 'homepage/data.php', 'methods' => ['GET']],
     
     // Contact route
-    'contact/submit' => ['file' => 'contact/submit.php', 'method' => 'POST'],
+    'contact/submit' => ['file' => 'contact/submit.php', 'methods' => ['POST']],
+    
+    // Categories and skills (public)
+    'categories' => ['file' => 'categories.php', 'methods' => ['GET']],
+    'skills' => ['file' => 'skills.php', 'methods' => ['GET', 'POST']],
     
     // Admin routes
-    'admin/dashboard' => ['file' => 'admin/dashboard.php', 'method' => 'GET'],
-    'admin/users' => ['file' => 'admin/users.php', 'method' => 'GET'],
-    'admin/jobs' => ['file' => 'admin/jobs.php', 'method' => 'GET'],
-    'admin/categories' => ['file' => 'admin/categories.php', 'method' => 'GET'],
+    'admin/dashboard' => ['file' => 'admin/dashboard.php', 'methods' => ['GET']],
+    'admin/users' => ['file' => 'admin/users.php', 'methods' => ['GET', 'POST', 'PUT', 'DELETE']],
+    'admin/jobs' => ['file' => 'admin/jobs.php', 'methods' => ['GET', 'POST', 'PUT', 'DELETE']],
+    'admin/categories' => ['file' => 'admin/categories.php', 'methods' => ['GET', 'POST', 'PUT', 'DELETE']],
 ];
 
 // Check if route exists
 if (isset($routes[$path])) {
     $route = $routes[$path];
     
-    // Check method
-    if ($route['method'] !== $method) {
+    // Check if method is allowed
+    if (!in_array($method, $route['methods'])) {
         http_response_code(405);
         echo json_encode([
             'success' => false,
-            'message' => 'Method not allowed'
+            'message' => 'Method not allowed. Allowed methods: ' . implode(', ', $route['methods'])
         ]);
         exit;
     }

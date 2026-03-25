@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS users (
     role ENUM('client', 'fundi', 'admin') NOT NULL DEFAULT 'client',
     profile_image VARCHAR(255),
     location VARCHAR(255),
+    latitude DECIMAL(10,8) DEFAULT NULL,
+    longitude DECIMAL(11,8) DEFAULT NULL,
     bio TEXT,
     title VARCHAR(100),
     hourly_rate DECIMAL(10,2) DEFAULT 0,
@@ -231,3 +233,51 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     INDEX idx_user (user_id),
     INDEX idx_online (is_online)
 );
+
+-- Quotations for accepted jobs
+CREATE TABLE IF NOT EXISTS quotations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    unique_id VARCHAR(50) UNIQUE NOT NULL,
+    job_id INT NOT NULL,
+    fundi_id INT NOT NULL,
+    amount DECIMAL(10,2) NOT NULL,
+    description TEXT,
+    status ENUM('pending', 'accepted', 'rejected') DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    responded_at TIMESTAMP NULL,
+    FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
+    FOREIGN KEY (fundi_id) REFERENCES users(id),
+    INDEX idx_job (job_id),
+    INDEX idx_fundi (fundi_id)
+);
+
+-- Skills master table (all available skills)
+CREATE TABLE IF NOT EXISTS skills (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    category VARCHAR(50),
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_name (name),
+    INDEX idx_category (category)
+);
+
+-- Insert default skills
+INSERT INTO skills (name, category) VALUES
+('Plumbing', 'Technical'),
+('Electrical Wiring', 'Technical'),
+('Carpentry', 'Technical'),
+('Masonry', 'Technical'),
+('Painting', 'Technical'),
+('Welding', 'Technical'),
+('Roofing', 'Technical'),
+('Landscaping', 'Technical'),
+('Appliance Repair', 'Technical'),
+('Air Conditioning', 'Technical'),
+('Tiling', 'Technical'),
+('Flooring', 'Technical'),
+('Glass Repair', 'Technical'),
+('Pest Control', 'Service'),
+('Cleaning', 'Service'),
+('Moving', 'Service'),
+('Assembly', 'Service');

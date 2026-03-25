@@ -2,59 +2,56 @@
 /**
  * Send Message API Endpoint
  * POST /api/messages/send.php
- * 
- * Sends a message and triggers email notification to recipient
  */
 
 require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
-require_once dirname(__DIR__, 2) . '/config/email.php';
 
-// Enable CORS
+// Enable CORS and send session header
 enableCORS();
+sendSessionHeader();
 
-// Only allow POST requests
+// Handle preflight requests
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(200);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    errorResponse('Method not allowed', 405);
+    http_response_code(405);
+    echo json_encode(['success' => false, 'error' => 'Method not allowed']);
+    exit;
 }
 
 try {
-    // Get user from token
-    $headers = getallheaders();
-    $token = $headers['Authorization'] ?? $headers['authorization'] ?? null;
-    
-    if (!$token) {
-        errorResponse('Authorization token required', 401);
+    // Check if user is logged in using session
+    if (!isLoggedIn()) {
+        errorResponse('Authentication required. Please log in', 401);
     }
     
-    // Decode token
-    $token = str_replace('Bearer ', '', $token);
-    $tokenData = json_decode(base64_decode($token), true);
+    $user = getCurrentUser();
+    $senderId = $user['id'];
     
-    if (!$tokenData || !isset($tokenData['user_id'])) {
-        errorResponse('Invalid token', 401);
+    if (!$senderId) {
+        errorResponse('Authentication required. Please log in', 401);
     }
     
-    $senderId = $tokenData['user_id'];
+    $data = json_decode(file_get_contents('php://input'), true);
     
-    // Get input data
-    $data = getJsonInput();
-    
-    // Validate required fields
-    validateRequired($data, ['receiver_id', 'content']);
+    if (!$data || !isset($data['receiver_id'], $data['content'])) {
+        errorResponse('Missing receiver_id or content');
+    }
     
     $receiverId = (int)$data['receiver_id'];
     $content = sanitize($data['content']);
     $jobId = isset($data['job_id']) ? (int)$data['job_id'] : null;
     
-    // Validate content
     if (empty(trim($content))) {
         errorResponse('Message content cannot be empty');
     }
     
+    // Verify receiver
     $db = getDB();
-    
-    // Verify receiver exists
     $stmt = $db->prepare("SELECT id, name, email, role FROM users WHERE id = ?");
     $stmt->execute([$receiverId]);
     $receiver = $stmt->fetch();
@@ -73,55 +70,69 @@ try {
     }
     
     // Insert message
-    $uniqueId = generateUniqueId('msg');
+    $uniqueId = 'msg_' . time() . '_' . bin2hex(random_bytes(4));
     
-    $stmt = $db->prepare("
-        INSERT INTO messages (unique_id, sender_id, receiver_id, content, job_id)
-        VALUES (?, ?, ?, ?, ?)
-    ");
+    $stmt = $db->prepare("INSERT INTO messages (unique_id, sender_id, receiver_id, content, job_id) VALUES (?, ?, ?, ?, ?)");
     $stmt->execute([$uniqueId, $senderId, $receiverId, $content, $jobId]);
     
     $messageId = $db->lastInsertId();
     
-    // Create notification in database
-    $notifId = generateUniqueId('notif');
+    // Create notification
+    $notifId = 'notif_' . time() . '_' . bin2hex(random_bytes(4));
     $notifTitle = 'New Message from ' . $sender['name'];
     $notifBody = substr($content, 0, 100) . (strlen($content) > 100 ? '...' : '');
     
-    $stmt = $db->prepare("
-        INSERT INTO notifications (unique_id, user_id, title, body, action_id, action_type)
-        VALUES (?, ?, ?, ?, ?, ?)
-    ");
+    $stmt = $db->prepare("INSERT INTO notifications (unique_id, user_id, title, body, action_id, action_type) VALUES (?, ?, ?, ?, ?, ?)");
     $stmt->execute([$notifId, $receiverId, $notifTitle, $notifBody, $messageId, 'message']);
     
-    // Send email notification to receiver
-    $emailService = getEmailService();
-    
-    $receiverData = [
-        'name' => $receiver['name'],
-        'email' => $receiver['email']
-    ];
-    
-    $senderData = [
-        'name' => $sender['name'],
-        'role' => $sender['role']
-    ];
-    
-    // Send email asynchronously (don't wait for response)
-    $emailService->sendMessageNotification($receiverData, $senderData, $content);
-    
-    // Get the inserted message for response
-    $stmt = $db->prepare("SELECT * FROM messages WHERE id = ?");
-    $stmt->execute([$messageId]);
-    $message = $stmt->fetch();
+    // Send email notification
+    sendMessageNotification($receiver['email'], $receiver['name'], $sender['name'], $content);
     
     successResponse([
-        'message' => $message
+        'message' => [
+            'id' => $messageId,
+            'unique_id' => $uniqueId,
+            'sender_id' => $senderId,
+            'receiver_id' => $receiverId,
+            'content' => $content,
+            'job_id' => $jobId
+        ]
     ], 'Message sent successfully');
+
+} catch (Exception $e) {
+    errorResponse($e->getMessage());
+}
+
+function sendMessageNotification($email, $name, $senderName, $message) {
+    require_once dirname(__DIR__, 2) . '/mailer.php';
     
-} catch (PDOException $e) {
-    if (isset($db)) {
-        $db->rollBack();
-    }
-    errorResponse('Failed to send message: ' . $e->getMessage(), 500);
+    $subject = 'New Message from ' . $senderName . ' - Fundi Marketplace';
+    
+    $content = '
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <div style="background: linear-gradient(135deg, #B87333, #CD7F32); padding: 30px; text-align: center;">
+            <h1 style="color: white; margin: 0;">New Message</h1>
+        </div>
+        <div style="padding: 30px; background: #f9f9f9;">
+            <h2 style="color: #333;">Hi ' . $name . ',</h2>
+            <p style="color: #666; line-height: 1.6;">You have received a new message from <strong>' . $senderName . '</strong>.</p>
+            
+            <div style="background: white; padding: 20px; border-left: 4px solid #B87333; margin: 20px 0;">
+                <p style="margin: 0; color: #333;"><strong>Message:</strong></p>
+                <p style="margin: 10px 0 0 0; color: #666;">' . nl2br(htmlspecialchars($message)) . '</p>
+            </div>
+            
+            <p style="color: #666;">Log in to your account to view and respond to this message.</p>
+            
+            <div style="text-align: center; margin: 30px 0;">
+                <a href="https://fundi-marketplace.com" style="display: inline-block; padding: 12px 30px; background: #B87333; color: white; text-decoration: none; border-radius: 5px;">View Message</a>
+            </div>
+        </div>
+        <div style="padding: 20px; text-align: center; color: #999; font-size: 12px; background: #f5f5f5;">
+            <p>&copy; ' . date('Y') . ' Fundi Marketplace. All rights reserved.</p>
+        </div>
+    </div>
+    ';
+    
+    @sendSMTPEmail($email, $subject, $content);
 }

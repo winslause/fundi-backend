@@ -106,7 +106,11 @@ class _JobDetailsModalState extends State<JobDetailsModal> {
       (c) => c.id == widget.job.categoryId,
       orElse: () => MockData.categories.first,
     );
-    final client = MockData.getClientById(widget.job.clientId);
+    // Use client info from job if available (from API), otherwise fallback to MockData
+    final clientName = widget.job.clientName ?? MockData.getClientById(widget.job.clientId)?.name ?? 'Unknown';
+    final clientImage = widget.job.clientImage ?? MockData.getClientById(widget.job.clientId)?.profileImage;
+    final clientRating = widget.job.clientRating ?? MockData.getClientById(widget.job.clientId)?.rating ?? 0;
+    final clientReviewCount = widget.job.clientReviewCount ?? MockData.getClientById(widget.job.clientId)?.reviewCount ?? 0;
     final applications = MockData.getApplicationsForJob(widget.job.id);
 
     return BaseModal(
@@ -183,11 +187,11 @@ class _JobDetailsModalState extends State<JobDetailsModal> {
               children: [
                 CircleAvatar(
                   radius: 24,
-                  backgroundImage: client?.profileImage != null
-                      ? CachedNetworkImageProvider(client!.profileImage!)
+                  backgroundImage: clientImage != null
+                      ? CachedNetworkImageProvider(clientImage)
                       : null,
-                  child: client?.profileImage == null
-                      ? Text(client?.name[0] ?? '?')
+                  child: clientImage == null
+                      ? Text(clientName.isNotEmpty ? clientName[0] : '?')
                       : null,
                 ),
                 const SizedBox(width: 12),
@@ -196,7 +200,7 @@ class _JobDetailsModalState extends State<JobDetailsModal> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        client?.name ?? 'Unknown',
+                        clientName,
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -213,7 +217,7 @@ class _JobDetailsModalState extends State<JobDetailsModal> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '${client?.rating ?? 0} (${client?.reviewCount ?? 0} reviews)',
+                            '$clientRating ($clientReviewCount reviews)',
                             style: TextStyle(
                               fontSize: 12,
                               color: Colors.grey.shade600,
@@ -1274,11 +1278,13 @@ class ConfirmationModal extends StatelessWidget {
 class MessageModal extends StatefulWidget {
   final String recipientId;
   final String? jobId;
+  final bool isAssignedJob; // Whether this is a job assigned to the current fundi
 
   const MessageModal({
     super.key,
     required this.recipientId,
     this.jobId,
+    this.isAssignedJob = false,
   });
 
   @override
@@ -1287,20 +1293,288 @@ class MessageModal extends StatefulWidget {
 
 class _MessageModalState extends State<MessageModal> {
   final _messageController = TextEditingController();
+  final _quotationAmountController = TextEditingController();
+  final _quotationDescriptionController = TextEditingController();
   bool _isSending = false;
+  bool _hasText = false;
+  bool _showChart = false;
+  bool _showQuotation = false;
+  bool _isLoadingChart = true;
+  bool _isSubmittingQuotation = false;
+  List<Map<String, dynamic>> _messageStats = [];
+  int _totalSent = 0;
+  int _totalReceived = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _messageController.addListener(_onTextChanged);
+    _loadMessageStats();
+  }
+
+  Future<void> _loadMessageStats() async {
+    setState(() {
+      _isLoadingChart = true;
+    });
+    
+    try {
+      // Get messages with this recipient to build stats
+      final response = await ApiService.getMessages(widget.recipientId);
+      
+      if (response.success && response.data != null) {
+        final messages = response.data['messages'] as List<dynamic>?;
+        if (messages != null && messages.isNotEmpty) {
+          // Build last 7 days stats from actual messages
+          final now = DateTime.now();
+          final Map<String, Map<String, int>> dailyStats = {};
+          
+          // Initialize last 7 days
+          for (int i = 6; i >= 0; i--) {
+            final day = now.subtract(Duration(days: i));
+            final dayKey = _getDayKey(day);
+            dailyStats[dayKey] = {'sent': 0, 'received': 0};
+          }
+          
+          int totalSent = 0;
+          int totalReceived = 0;
+          
+          final currentUserId = ApiService.currentUser?.id ?? '';
+          
+          for (final msg in messages) {
+            final senderId = msg['sender_id']?.toString() ?? '';
+            final createdAt = msg['created_at']?.toString();
+            
+            if (createdAt != null) {
+              final msgDate = DateTime.tryParse(createdAt);
+              if (msgDate != null) {
+                final dayKey = _getDayKey(msgDate);
+                if (dailyStats.containsKey(dayKey)) {
+                  if (senderId == currentUserId) {
+                    dailyStats[dayKey]!['sent'] = (dailyStats[dayKey]!['sent'] ?? 0) + 1;
+                    totalSent++;
+                  } else if (senderId == widget.recipientId) {
+                    dailyStats[dayKey]!['received'] = (dailyStats[dayKey]!['received'] ?? 0) + 1;
+                    totalReceived++;
+                  }
+                }
+              }
+            }
+          }
+          
+          setState(() {
+            _messageStats = dailyStats.entries.map((e) {
+              return {
+                'day': e.key,
+                'sent': e.value['sent'] ?? 0,
+                'received': e.value['received'] ?? 0,
+              };
+            }).toList();
+            _totalSent = totalSent;
+            _totalReceived = totalReceived;
+            _isLoadingChart = false;
+          });
+        } else {
+          setState(() {
+            _messageStats = _getDefaultStats();
+            _isLoadingChart = false;
+          });
+        }
+      } else {
+        setState(() {
+          _messageStats = _getDefaultStats();
+          _isLoadingChart = false;
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _messageStats = _getDefaultStats();
+        _isLoadingChart = false;
+      });
+    }
+  }
+  
+  String _getDayKey(DateTime date) {
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return days[date.weekday - 1];
+  }
+  
+  List<Map<String, dynamic>> _getDefaultStats() {
+    return [
+      {'day': 'Mon', 'sent': 0, 'received': 0},
+      {'day': 'Tue', 'sent': 0, 'received': 0},
+      {'day': 'Wed', 'sent': 0, 'received': 0},
+      {'day': 'Thu', 'sent': 0, 'received': 0},
+      {'day': 'Fri', 'sent': 0, 'received': 0},
+      {'day': 'Sat', 'sent': 0, 'received': 0},
+      {'day': 'Sun', 'sent': 0, 'received': 0},
+    ];
+  }
+
+  void _onTextChanged() {
+    final hasText = _messageController.text.isNotEmpty;
+    if (hasText != _hasText) {
+      setState(() {
+        _hasText = hasText;
+      });
+    }
+  }
+
+  void _toggleQuotation() {
+    setState(() {
+      _showQuotation = !_showQuotation;
+    });
+  }
+
+  Future<void> _submitQuotation() async {
+    if (_quotationAmountController.text.isEmpty || _quotationDescriptionController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please fill in all quotation fields'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    final amount = double.tryParse(_quotationAmountController.text);
+    if (amount == null || amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a valid amount'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSubmittingQuotation = true;
+    });
+
+    final response = await ApiService.submitQuotation(
+      jobId: widget.jobId!,
+      amount: amount,
+      description: _quotationDescriptionController.text,
+    );
+
+    if (mounted) {
+      setState(() {
+        _isSubmittingQuotation = false;
+      });
+
+      if (response.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Quotation submitted successfully'),
+            backgroundColor: Color(0xFFB87333),
+          ),
+        );
+        _quotationAmountController.clear();
+        _quotationDescriptionController.clear();
+        setState(() {
+          _showQuotation = false;
+        });
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to submit quotation: ${response.message}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
 
   @override
   void dispose() {
+    _messageController.removeListener(_onTextChanged);
     _messageController.dispose();
+    _quotationAmountController.dispose();
+    _quotationDescriptionController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final recipient = MockData.getUserById(widget.recipientId);
+    final isMobile = MediaQuery.of(context).size.width < 800;
 
-    return BaseModal(
-      title: 'Send Message',
+    return Container(
+      height: isMobile ? MediaQuery.of(context).size.height * 0.85 : 650,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.2),
+            blurRadius: 20,
+            offset: const Offset(0, -5),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Handle bar
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Colors.grey.shade300,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          
+          // Header
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                const Text(
+                  'Send Message',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF2C2C2C),
+                  ),
+                ),
+                const Spacer(),
+                // Toggle chart button
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _showChart = !_showChart;
+                    });
+                  },
+                  icon: Icon(_showChart ? Icons.chat : Icons.bar_chart, size: 18),
+                  label: Text(_showChart ? 'Chat' : 'Stats'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFB87333),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                  splashRadius: 20,
+                ),
+              ],
+            ),
+          ),
+          
+          const Divider(height: 1),
+          
+          // Content
+          Expanded(
+            child: _showChart ? _buildChartView() : _buildMessageView(recipient),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  Widget _buildMessageView(dynamic recipient) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
       child: Column(
         children: [
           // Recipient info
@@ -1369,18 +1643,360 @@ class _MessageModalState extends State<MessageModal> {
           // Send button
           PrimaryButton(
             text: 'SEND MESSAGE',
-            onPressed: _isSending || _messageController.text.isEmpty
+            onPressed: _isSending || !_hasText
                 ? null
-                : () {
+                : () async {
                     setState(() => _isSending = true);
-                    Future.delayed(const Duration(seconds: 1), () {
-                      if (!mounted) return;
-                      Navigator.pop(context);
-                      // Show success message
-                    });
+                    
+                    // Call API to send message
+                    final response = await ApiService.sendMessage(
+                      receiverId: widget.recipientId,
+                      content: _messageController.text,
+                      jobId: widget.jobId,
+                    );
+                    
+                    if (mounted) {
+                      setState(() => _isSending = false);
+                      
+                      if (response.success) {
+                        // Refresh chart data
+                        _loadMessageStats();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Message sent successfully'),
+                            backgroundColor: Color(0xFFB87333),
+                          ),
+                        );
+                        _messageController.clear();
+                        // Switch to chart view to show updated stats
+                        setState(() {
+                          _showChart = true;
+                        });
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Failed to send: ${response.message}'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
+                    }
                   },
             isLoading: _isSending,
             width: double.infinity,
+          ),
+          
+          // Quotation option for assigned jobs
+          if (widget.isAssignedJob && widget.jobId != null) ...[
+            const SizedBox(height: 16),
+            if (!_showQuotation)
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _toggleQuotation,
+                  icon: const Icon(Icons.request_quote),
+                  label: const Text('SEND QUOTATION'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB87333),
+                    side: const BorderSide(color: Color(0xFFB87333)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                ),
+              )
+            else ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFB87333).withOpacity(0.05),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFB87333).withOpacity(0.3)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.request_quote, color: Color(0xFFB87333)),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Send Quotation',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFFB87333),
+                          ),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: _toggleQuotation,
+                          color: Colors.grey,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _quotationAmountController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Amount (KSh)',
+                        hintText: 'Enter quotation amount',
+                        prefixIcon: const Icon(Icons.attach_money, color: Color(0xFFB87333)),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _quotationDescriptionController,
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                        labelText: 'Description',
+                        hintText: 'Describe the work to be done...',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: _isSubmittingQuotation ? null : _submitQuotation,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFB87333),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        child: _isSubmittingQuotation
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text('SUBMIT QUOTATION'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+  
+  Widget _buildChartView() {
+    if (_isLoadingChart) {
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFFB87333)),
+      );
+    }
+    
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Communication Chart
+          const Text(
+            'Communication Overview (Last 7 Days)',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF2C2C2C),
+            ),
+          ),
+          const SizedBox(height: 16),
+          
+          // Simple bar chart
+          Container(
+            height: 150,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade50,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: _messageStats.map((stat) {
+                final maxVal = _getMaxValue();
+                final sentHeight = maxVal > 0 ? (stat['sent'] as int).toDouble() / maxVal * 100 : 0.0;
+                final receivedHeight = maxVal > 0 ? (stat['received'] as int).toDouble() / maxVal * 100 : 0.0;
+                
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Received bar
+                        Container(
+                          width: 12,
+                          height: receivedHeight,
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade400,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        // Sent bar
+                        Container(
+                          width: 12,
+                          height: sentHeight,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFB87333),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      stat['day'] as String,
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                );
+              }).toList(),
+            ),
+          ),
+          
+          const SizedBox(height: 12),
+          
+          // Legend
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _buildLegendItem('Sent', const Color(0xFFB87333)),
+              const SizedBox(width: 20),
+              _buildLegendItem('Received', Colors.blue.shade400),
+            ],
+          ),
+          
+          const SizedBox(height: 20),
+          
+          // Message stats
+          Row(
+            children: [
+              Expanded(
+                child: _buildStatCard(
+                  icon: Icons.send,
+                  label: 'Total Sent',
+                  value: '$_totalSent',
+                  color: const Color(0xFFB87333),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _buildStatCard(
+                  icon: Icons.inbox,
+                  label: 'Total Received',
+                  value: '$_totalReceived',
+                  color: Colors.blue,
+                ),
+              ),
+            ],
+          ),
+          
+          const SizedBox(height: 20),
+          
+          // Back to chat button
+          SizedBox(
+            width: double.infinity,
+            child: OutlineButton(
+              text: 'Back to Chat',
+              onPressed: () {
+                setState(() {
+                  _showChart = false;
+                });
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  double _getMaxValue() {
+    int maxVal = 0;
+    for (final stat in _messageStats) {
+      final sent = stat['sent'] as int;
+      final received = stat['received'] as int;
+      if (sent > maxVal) maxVal = sent;
+      if (received > maxVal) maxVal = received;
+    }
+    return maxVal > 0 ? maxVal.toDouble() : 5.0; // Minimum of 5 for visibility
+  }
+  
+  Widget _buildLegendItem(String label, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 12,
+          height: 12,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: Colors.grey.shade600,
+          ),
+        ),
+      ],
+    );
+  }
+  
+  Widget _buildStatCard({
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
+              ),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1449,7 +2065,7 @@ extension ModalExtensions on BuildContext {
     );
   }
 
-  void showMessageModal(String recipientId, {String? jobId}) {
+  void showMessageModal(String recipientId, {String? jobId, bool isAssignedJob = false}) {
     showModalBottomSheet(
       context: this,
       isScrollControlled: true,
@@ -1457,6 +2073,7 @@ extension ModalExtensions on BuildContext {
       builder: (context) => MessageModal(
         recipientId: recipientId,
         jobId: jobId,
+        isAssignedJob: isAssignedJob,
       ),
     );
   }
@@ -1476,6 +2093,7 @@ class AdminMessageModal extends StatefulWidget {
 class _AdminMessageModalState extends State<AdminMessageModal> {
   final _messageController = TextEditingController();
   bool _isSending = false;
+  bool _hasText = false;
 
   // Mock chart data - in real app, fetch from API
   final List<Map<String, dynamic>> _messageStats = [
@@ -1489,7 +2107,23 @@ class _AdminMessageModalState extends State<AdminMessageModal> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _messageController.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    final hasText = _messageController.text.isNotEmpty;
+    if (hasText != _hasText) {
+      setState(() {
+        _hasText = hasText;
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _messageController.removeListener(_onTextChanged);
     _messageController.dispose();
     super.dispose();
   }
@@ -1731,7 +2365,7 @@ class _AdminMessageModalState extends State<AdminMessageModal> {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: _isSending || _messageController.text.isEmpty
+                      onPressed: _isSending || !_hasText
                           ? null
                           : () async {
                               setState(() => _isSending = true);

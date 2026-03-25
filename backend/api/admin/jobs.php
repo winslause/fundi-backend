@@ -12,25 +12,37 @@ require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
 enableCORS();
 
+// Send session header for Flutter Web compatibility
+sendSessionHeader();
+
 try {
-    // Verify admin
+    // Verify admin - support both session and token authentication
     $headers = getallheaders();
     $token = $headers['Authorization'] ?? $headers['authorization'] ?? null;
     
-    if (!$token) {
-        errorResponse('Authorization token required', 401);
+    $userId = null;
+    
+    // Try token-based authentication first
+    if ($token) {
+        $token = str_replace('Bearer ', '', $token);
+        $tokenData = json_decode(base64_decode($token), true);
+        if ($tokenData && isset($tokenData['user_id'])) {
+            $userId = $tokenData['user_id'];
+        }
     }
     
-    $token = str_replace('Bearer ', '', $token);
-    $tokenData = json_decode(base64_decode($token), true);
+    // Try session-based authentication (session already started in helpers.php with correct ID)
+    if (!$userId && isset($_SESSION['user_id'])) {
+        $userId = $_SESSION['user_id'];
+    }
     
-    if (!$tokenData || !isset($tokenData['user_id'])) {
-        errorResponse('Invalid token', 401);
+    if (!$userId) {
+        errorResponse('Authorization required', 401);
     }
     
     $db = getDB();
     $stmt = $db->prepare("SELECT role FROM users WHERE id = ?");
-    $stmt->execute([$tokenData['user_id']]);
+    $stmt->execute([$userId]);
     $user = $stmt->fetch();
     
     if (!$user || $user['role'] !== 'admin') {
@@ -93,20 +105,41 @@ try {
         successResponse(['jobs' => $jobs, 'count' => count($jobs)]);
     }
     
-    // PUT - Update job status
+    // PUT - Update job status or featured status
     elseif ($method === 'PUT') {
         $data = getJsonInput();
-        validateRequired($data, ['job_id', 'status']);
+        validateRequired($data, ['job_id']);
         
         $jobId = (int)$data['job_id'];
-        $status = sanitize($data['status']);
+        $updates = [];
+        $params = [];
         
-        if (!in_array($status, ['open', 'in_progress', 'completed', 'cancelled'])) {
-            errorResponse('Invalid status');
+        // Support both status and is_featured updates
+        $allowedFields = ['status', 'is_featured'];
+        
+        foreach ($allowedFields as $field) {
+            if (isset($data[$field])) {
+                $updates[] = "$field = ?";
+                $params[] = $data[$field];
+            }
         }
         
-        $stmt = $db->prepare("UPDATE jobs SET status = ? WHERE id = ?");
-        $stmt->execute([$status, $jobId]);
+        if (empty($updates)) {
+            errorResponse('No fields to update');
+        }
+        
+        if (isset($data['status'])) {
+            $status = sanitize($data['status']);
+            if (!in_array($status, ['open', 'in_progress', 'completed', 'cancelled'])) {
+                errorResponse('Invalid status');
+            }
+        }
+        
+        $params[] = $jobId;
+        
+        $sql = "UPDATE jobs SET " . implode(', ', $updates) . " WHERE id = ?";
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
         
         // Notify assigned fundi if status changed
         if (in_array($status, ['completed', 'cancelled'])) {

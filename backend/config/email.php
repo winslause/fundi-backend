@@ -5,9 +5,9 @@
  * 
  * SMTP Configuration:
  * - Host: smtp.gmail.com
- * - Port: 587
- * - Username: wenbusale383@gmail.com
- * - App Password: kkei kkzh pycj txel
+ * - Port: 465 (SSL) or 587 (TLS)
+ * - Username: wenslause300@gmail.com
+ * - App Password: trzo bean zyrc atni (with spaces)
  */
 
 class EmailService {
@@ -15,10 +15,10 @@ class EmailService {
     
     // SMTP Configuration
     private $smtpHost = 'smtp.gmail.com';
-    private $smtpPort = 587;
-    private $smtpUsername = 'wenbusale383@gmail.com';
-    private $smtpPassword = 'kkei kkzh pycj txel';
-    private $fromEmail = 'wenbusale383@gmail.com';
+    private $smtpPort = 465;
+    private $smtpUsername = 'wenslause300@gmail.com';
+    private $smtpPassword = 'trzo bean zyrc atni';
+    private $fromEmail = 'wenslause300@gmail.com';
     private $fromName = 'Fundi Marketplace';
     
     private function __construct() {}
@@ -34,7 +34,39 @@ class EmailService {
      * Send email via SMTP
      */
     private function sendViaSMTP($toEmail, $subject, $message) {
-        $socket = fsockopen('tls://' . $this->smtpHost, $this->smtpPort, $errno, $errstr, 30);
+        // Try only with password without spaces (Gmail doesn't accept spaces)
+        $password = str_replace(' ', '', $this->smtpPassword);
+        error_log("SMTP: Attempting to send email to $toEmail");
+        $result = $this->sendViaSMTPSimple($toEmail, $subject, $message, $password);
+        error_log("SMTP: Result for $toEmail: " . ($result ? 'success' : 'failed'));
+        return $result;
+    }
+    
+    private function sendViaSMTPSimple($toEmail, $subject, $message, $password) {
+        // Set socket timeout to 10 seconds
+        ini_set('default_socket_timeout', 10);
+        
+        // Use stream_socket_client instead of fsockopen for better TLS support
+        $context = stream_context_create([
+            'ssl' => [
+                'verify_peer' => false,
+                'verify_peer_name' => false,
+                'allow_self_signed' => true
+            ]
+        ]);
+        
+        $errno = 0;
+        $errstr = '';
+        
+        // Connect using stream_socket_client
+        $socket = @stream_socket_client(
+            'ssl://' . $this->smtpHost . ':' . $this->smtpPort,
+            $errno,
+            $errstr,
+            10,
+            STREAM_CLIENT_CONNECT,
+            $context
+        );
         
         if (!$socket) {
             error_log("SMTP Connection Error: $errstr ($errno)");
@@ -43,35 +75,44 @@ class EmailService {
         
         // Read greeting
         $response = fgets($socket, 515);
+        if (substr($response, 0, 3) !== '220') {
+            error_log("SMTP Greeting Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // EHLO
         fputs($socket, "EHLO " . $this->smtpHost . "\r\n");
-        $this->readResponse($socket);
-        
-        // STARTTLS
-        fputs($socket, "STARTTLS\r\n");
-        $this->readResponse($socket);
-        
-        // Upgrade to TLS
-        stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
-        
-        // EHLO again after TLS
-        fputs($socket, "EHLO " . $this->smtpHost . "\r\n");
-        $this->readResponse($socket);
+        $response = $this->readResponse($socket);
+        if (substr($response, 0, 3) !== '250') {
+            error_log("SMTP EHLO Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // AUTH LOGIN
         fputs($socket, "AUTH LOGIN\r\n");
-        $this->readResponse($socket);
+        $response = $this->readResponse($socket);
+        if (substr($response, 0, 3) !== '334') {
+            error_log("SMTP AUTH LOGIN Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // Username
         fputs($socket, base64_encode($this->smtpUsername) . "\r\n");
-        $this->readResponse($socket);
+        $response = $this->readResponse($socket);
+        if (substr($response, 0, 3) !== '334') {
+            error_log("SMTP Username Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // Password
-        fputs($socket, base64_encode($this->smtpPassword) . "\r\n");
+        fputs($socket, base64_encode($password) . "\r\n");
         $response = $this->readResponse($socket);
         
-        if (strpos($response, '235') === false) {
+        if (substr($response, 0, 3) !== '235') {
             error_log("SMTP Auth Error: $response");
             fclose($socket);
             return false;
@@ -79,15 +120,30 @@ class EmailService {
         
         // MAIL FROM
         fputs($socket, "MAIL FROM:<" . $this->fromEmail . ">\r\n");
-        $this->readResponse($socket);
+        $response = $this->readResponse($socket);
+        if (substr($response, 0, 3) !== '250') {
+            error_log("SMTP MAIL FROM Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // RCPT TO
         fputs($socket, "RCPT TO:<" . $toEmail . ">\r\n");
-        $this->readResponse($socket);
+        $response = $this->readResponse($socket);
+        if (substr($response, 0, 3) !== '250') {
+            error_log("SMTP RCPT TO Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // DATA
         fputs($socket, "DATA\r\n");
-        $this->readResponse($socket);
+        $response = $this->readResponse($socket);
+        if (substr($response, 0, 3) !== '354') {
+            error_log("SMTP DATA Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // Email headers and body
         $email = "From: {$this->fromName} <{$this->fromEmail}>\r\n";
@@ -100,7 +156,13 @@ class EmailService {
         $email .= "\r\n.";
         
         fputs($socket, $email);
-        $this->readResponse($socket);
+        $response = $this->readResponse($socket);
+        
+        if (substr($response, 0, 3) !== '250') {
+            error_log("SMTP Send Error: $response");
+            fclose($socket);
+            return false;
+        }
         
         // QUIT
         fputs($socket, "QUIT\r\n");
@@ -122,10 +184,21 @@ class EmailService {
      * Send email to user
      */
     public function sendEmail($toEmail, $toName, $subject, $bodyHtml, $bodyText = '') {
+        error_log("sendEmail called: to=$toEmail, subject=$subject");
+        
         // Wrap body in HTML template
         $fullHtml = $this->getHtmlTemplate($toName, $bodyHtml);
         
-        return $this->sendViaSMTP($toEmail, $subject, $fullHtml);
+        $result = $this->sendViaSMTP($toEmail, $subject, $fullHtml);
+        
+        error_log("sendViaSMTP returned: " . ($result ? 'true' : 'false'));
+        
+        // Clean any output buffers
+        while (ob_get_level()) {
+            ob_end_clean();
+        }
+        
+        return $result;
     }
     
     private function getHtmlTemplate($name, $content) {
@@ -216,6 +289,7 @@ class EmailService {
      * Send password reset email
      */
     public function sendPasswordResetEmail($user, $resetToken) {
+        error_log("sendPasswordResetEmail called for: " . $user['email']);
         $subject = 'Password Reset Request - Fundi Marketplace';
         $resetLink = "https://fundi-marketplace.com/reset-password?token=" . $resetToken;
         
@@ -238,7 +312,9 @@ class EmailService {
             <p><a href='{$resetLink}'>{$resetLink}</a></p>
         ";
         
-        return $this->sendEmail($user['email'], $user['name'], $subject, $content);
+        $result = $this->sendEmail($user['email'], $user['name'], $subject, $content);
+        error_log("sendPasswordResetEmail result: " . ($result ? 'success' : 'failed'));
+        return $result;
     }
     
     /**

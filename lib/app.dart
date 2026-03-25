@@ -11,6 +11,7 @@ import 'fundi_dashboard.dart';
 import 'client_dashboard.dart';
 import 'models.dart';
 import 'api_service.dart';
+import 'location_service.dart';
 
 class App extends StatefulWidget {
   const App({super.key});
@@ -32,6 +33,13 @@ class _AppState extends State<App> {
   Future<void> _initializeApp() async {
     // Initialize session from SharedPreferences
     await ApiService.initSession();
+    
+    // Verify session with server if user exists (but don't logout if expired - keep local session)
+    if (ApiService.isLoggedIn) {
+      await ApiService.checkSession();
+      // Start location tracking for already logged in users
+      LocationService.startLocationTracking();
+    }
     
     // Check if first visit
     final prefs = await SharedPreferences.getInstance();

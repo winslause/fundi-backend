@@ -5,6 +5,7 @@ import 'models.dart';
 import 'data.dart';
 import 'components.dart';
 import 'modals.dart';
+import 'api_service.dart';
 
 class JobsPage extends StatefulWidget {
   const JobsPage({super.key});
@@ -28,8 +29,10 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
   late Animation<double> _filtersAnimation;
   
   // Job data
-  late List<Job> _allJobs;
-  late List<Job> _filteredJobs;
+  List<Job> _allJobs = [];
+  List<Job> _filteredJobs = [];
+  bool _isLoadingJobs = true;
+  String? _jobsError;
   
   @override
   void initState() {
@@ -45,12 +48,137 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
       curve: Curves.easeInOut,
     );
     
-    // Load jobs
-    _allJobs = MockData.jobs;
-    _filteredJobs = _allJobs;
+    // Load jobs from API
+    _loadJobsFromApi();
     
     // Add listener to search
     _searchController.addListener(_filterJobs);
+  }
+  
+  Future<void> _loadJobsFromApi() async {
+    setState(() {
+      _isLoadingJobs = true;
+      _jobsError = null;
+    });
+    
+    try {
+      debugPrint('JobsPage: Loading jobs from API...');
+      final response = await ApiService.getAllJobs();
+      
+      debugPrint('JobsPage: API response - success: ${response.success}, data: ${response.data}');
+      
+      if (response.success && response.data != null) {
+        final jobsList = response.data['jobs'] as List<dynamic>?;
+        debugPrint('JobsPage: Jobs list: ${jobsList?.length ?? 0} items');
+        
+        if (jobsList != null && jobsList.isNotEmpty) {
+          setState(() {
+            _allJobs = _parseJobsFromApi(jobsList);
+            _filteredJobs = _allJobs;
+            _isLoadingJobs = false;
+          });
+          debugPrint('JobsPage: Loaded ${_allJobs.length} jobs from API');
+        } else {
+          // API returned success but no jobs - try loading client jobs too
+          debugPrint('JobsPage: No jobs from public API, checking for client jobs...');
+          setState(() {
+            _allJobs = [];
+            _filteredJobs = _allJobs;
+            _isLoadingJobs = false;
+          });
+        }
+      } else {
+        // API call failed - show error but don't fall back to mock data silently
+        debugPrint('JobsPage: API error - ${response.message}');
+        setState(() {
+          _allJobs = [];
+          _filteredJobs = [];
+          _jobsError = response.message.isNotEmpty ? response.message : 'Failed to load jobs from server';
+          _isLoadingJobs = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('JobsPage: Exception loading jobs - $e');
+      setState(() {
+        _allJobs = [];
+        _filteredJobs = [];
+        _jobsError = 'Network error: $e';
+        _isLoadingJobs = false;
+      });
+    }
+  }
+  
+  List<Job> _parseJobsFromApi(List<dynamic> list) {
+    return list.map((json) {
+      double budget = 0.0;
+      if (json['budget'] != null) {
+        if (json['budget'] is double) {
+          budget = json['budget'];
+        } else if (json['budget'] is int) {
+          budget = (json['budget'] as int).toDouble();
+        } else if (json['budget'] is String) {
+          budget = double.tryParse(json['budget']) ?? 0.0;
+        }
+      }
+      
+      List<String> requiredSkills = [];
+      if (json['required_skills'] != null) {
+        if (json['required_skills'] is List) {
+          requiredSkills = List<String>.from(json['required_skills']);
+        }
+      }
+      
+      List<String> attachments = [];
+      if (json['attachments'] != null) {
+        if (json['attachments'] is List) {
+          attachments = List<String>.from(json['attachments']);
+        }
+      }
+      
+      return Job(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        title: json['title'] ?? '',
+        description: json['description'] ?? '',
+        categoryId: json['category_id']?.toString() ?? '',
+        clientId: json['client_id']?.toString() ?? '',
+        budget: budget,
+        location: json['location'] ?? '',
+        postedAt: json['posted_at'] != null 
+            ? DateTime.tryParse(json['posted_at']) ?? DateTime.now()
+            : DateTime.now(),
+        status: _parseJobStatus(json['status']),
+        requiredSkills: requiredSkills,
+        attachments: attachments,
+        isFeatured: json['is_featured'] ?? false,
+        applicationsCount: json['applications_count'] ?? 0,
+        // Client info from database
+        clientName: json['client_name'],
+        clientImage: ApiService.getFullImageUrl(json['client_image']),
+        clientRating: json['client_rating'] != null 
+            ? (json['client_rating'] is double 
+                ? json['client_rating'] 
+                : (json['client_rating'] is int 
+                    ? (json['client_rating'] as int).toDouble() 
+                    : double.tryParse(json['client_rating']?.toString() ?? '0') ?? 0.0))
+            : null,
+        clientReviewCount: json['client_review_count'],
+      );
+    }).toList();
+  }
+  
+  JobStatus _parseJobStatus(String? status) {
+    switch (status) {
+      case 'open':
+        return JobStatus.open;
+      case 'in_progress':
+        return JobStatus.inProgress;
+      case 'completed':
+        return JobStatus.completed;
+      case 'cancelled':
+        return JobStatus.cancelled;
+      default:
+        return JobStatus.open;
+    }
   }
   
   @override
@@ -472,9 +600,18 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
                 ),
               
               // Jobs Grid
-              SliverPadding(
-                padding: EdgeInsets.all(isMobile ? 8 : 24),
-                sliver: SliverGrid(
+              if (_isLoadingJobs)
+                const SliverFillRemaining(
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      color: Color(0xFFB87333),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.all(isMobile ? 8 : 24),
+                  sliver: SliverGrid(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: isMobile ? 1 : (isTablet ? 2 : 3),
                     childAspectRatio: isMobile ? 2.2 : 1.3,
@@ -494,16 +631,60 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
                 ),
               ),
               
-              // Empty state
+              // Empty state or error
               if (_filteredJobs.isEmpty)
                 SliverFillRemaining(
-                  child: EmptyState(
-                    icon: Icons.search_off,
-                    title: 'No Jobs Found',
-                    message: 'Try adjusting your filters or search criteria',
-                    buttonText: 'Clear Filters',
-                    onButtonPressed: _resetFilters,
-                  ),
+                  child: _jobsError != null
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 64,
+                                  color: Colors.red.shade300,
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'Failed to Load Jobs',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.red.shade700,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _jobsError!,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                                const SizedBox(height: 24),
+                                ElevatedButton.icon(
+                                  onPressed: _loadJobsFromApi,
+                                  icon: const Icon(Icons.refresh),
+                                  label: const Text('Retry'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFB87333),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : EmptyState(
+                          icon: Icons.search_off,
+                          title: 'No Jobs Found',
+                          message: 'Try adjusting your filters or search criteria',
+                          buttonText: 'Clear Filters',
+                          onButtonPressed: _resetFilters,
+                        ),
                 ),
               
               // Contact Us Section
@@ -636,7 +817,11 @@ class _JobDetailsModalState extends State<_JobDetailsModal> {
       (c) => c.id == widget.job.categoryId,
       orElse: () => MockData.categories.first,
     );
-    final client = MockData.getClientById(widget.job.clientId);
+    // Use client info from job if available, otherwise fallback to MockData
+    final clientName = widget.job.clientName ?? MockData.getClientById(widget.job.clientId)?.name ?? 'Unknown';
+    final clientImage = widget.job.clientImage ?? MockData.getClientById(widget.job.clientId)?.profileImage;
+    final clientRating = widget.job.clientRating ?? MockData.getClientById(widget.job.clientId)?.rating ?? 0;
+    final clientReviewCount = widget.job.clientReviewCount ?? MockData.getClientById(widget.job.clientId)?.reviewCount ?? 0;
     final isMobile = MediaQuery.of(context).size.width < 800;
 
     return Container(
@@ -751,11 +936,11 @@ class _JobDetailsModalState extends State<_JobDetailsModal> {
                       children: [
                         CircleAvatar(
                           radius: 24,
-                          backgroundImage: client?.profileImage != null
-                              ? CachedNetworkImageProvider(client!.profileImage!)
+                          backgroundImage: clientImage != null
+                              ? CachedNetworkImageProvider(clientImage!)
                               : null,
-                          child: client?.profileImage == null
-                              ? Text(client?.name[0] ?? '?')
+                          child: clientImage == null
+                              ? Text(clientName[0])
                               : null,
                         ),
                         const SizedBox(width: 12),
@@ -764,7 +949,7 @@ class _JobDetailsModalState extends State<_JobDetailsModal> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                client?.name ?? 'Unknown',
+                                clientName,
                                 style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold,
@@ -781,7 +966,7 @@ class _JobDetailsModalState extends State<_JobDetailsModal> {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '${client?.rating ?? 0} (${client?.reviewCount ?? 0} reviews)',
+                                    '$clientRating ($clientReviewCount reviews)',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey.shade600,
@@ -1012,10 +1197,9 @@ class _JobDetailsModalState extends State<_JobDetailsModal> {
                     child: OutlineButton(
                       text: 'Message',
                       onPressed: () {
-                        if (client != null) {
-                          Navigator.pop(context);
-                          context.showMessageModal(client.id, jobId: widget.job.id);
-                        }
+                        // Use clientId from job
+                        Navigator.pop(context);
+                        context.showMessageModal(widget.job.clientId, jobId: widget.job.id);
                       },
                       icon: Icons.message,
                     ),

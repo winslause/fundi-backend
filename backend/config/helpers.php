@@ -6,10 +6,42 @@
 
 // Enable CORS
 function enableCORS() {
+    // Get the origin header if present
+    $origin = $_SERVER['HTTP_ORIGIN'] ?? '*';
+    
+    // For Flutter Web, we need to allow the specific origin or use a list of allowed origins
+    // For development, we allow localhost origins with any port
+    // Also allow local network IPs (e.g., 192.168.x.x)
+    $allowedOrigins = [
+        'http://localhost',
+        'http://localhost:8080',
+        'http://localhost:5000',
+        'http://localhost:50761',
+        'http://localhost:55531',
+        'http://localhost:60765',
+        'http://127.0.0.1',
+        'http://127.0.0.1:8080',
+        'http://127.0.0.1:5000',
+        'http://127.0.0.1:50761',
+        'http://127.0.0.1:55531',
+        'http://127.0.0.1:60765',
+    ];
+    
+    // Extract host from origin
+    $host = parse_url($origin, PHP_URL_HOST);
+    
+    // Allow any local network IP (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
+    if (preg_match('/^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/', $host)) {
+        $allowedOrigins[] = $origin;
+    }
+    
+    // For development, allow all origins from localhost and local network
     header("Access-Control-Allow-Origin: *");
+    
     header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
-    header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Session-Id");
+    header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Session-Id, Accept, Origin");
     header("Access-Control-Allow-Credentials: true");
+    header("Access-Control-Max-Age: 86400");
     header("Content-Type: application/json");
     
     if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -72,7 +104,7 @@ function startSession() {
             'domain' => '',
             'secure' => false, // Set to true in production with HTTPS
             'httponly' => true,
-            'samesite' => 'Lax'
+            'samesite' => 'None' // Changed from 'Lax' to 'None' for cross-origin
         ]);
         
         // If session ID provided, use it
@@ -86,7 +118,7 @@ function startSession() {
     }
 }
 
-// Initialize session for API
+// Initialize session for API (call after CORS headers are set)
 startSession();
 
 // Send JSON response

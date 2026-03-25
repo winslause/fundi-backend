@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,7 +14,11 @@ class ApiService {
   //   - 'http://10.0.2.2/fundi/backend/api' for Android emulator (emulator connects to host machine)
   //   - 'http://127.0.0.1/fundi/backend/api' for iOS simulator
   // For real device on same network, use your computer's local IP (e.g., 'http://192.168.1.100/fundi/backend/api')
-  static String baseUrl = 'http://localhost/fundi/backend/api';
+  // IMPORTANT: For Android phone connected via USB, you must use your computer's local IP address
+  // For LOCAL TESTING on same computer: Use 'http://localhost' or 'http://127.0.0.1'
+  // For REAL ANDROID DEVICE on WiFi: Use computer's IP (e.g., 'http://10.194.72.116')
+  // For ANDROID EMULATOR: Use 'http://10.0.2.2' (special IP for emulator)
+  static String baseUrl = 'http://10.194.72.116/fundi/backend/api';
   
   /// Update the base URL (useful for changing between localhost and network IP)
   static void setBaseUrl(String url) {
@@ -22,6 +27,30 @@ class ApiService {
   
   /// Cookie for session management
   static String? _sessionCookie;
+
+  /// Helper to convert relative image paths to full URLs
+  static String getFullImageUrl(String? imagePath) {
+    if (imagePath == null || imagePath.isEmpty) return '';
+    // If already a full URL (starts with http or https), return as-is
+    if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
+      return imagePath;
+    }
+    // If it's a relative path (starts with /), prepend the base URL
+    if (imagePath.startsWith('/')) {
+      // Extract base URL without the /api suffix
+      String base = baseUrl;
+      if (base.endsWith('/api')) {
+        base = base.substring(0, base.length - 4);
+      }
+      return '$base$imagePath';
+    }
+    // Otherwise, assume it's a relative path and prepend base URL
+    String base = baseUrl;
+    if (base.endsWith('/api')) {
+      base = base.substring(0, base.length - 4);
+    }
+    return '$base/$imagePath';
+  }
   
   /// Current logged in user
   static User? _currentUser;
@@ -154,17 +183,22 @@ class ApiService {
     }
     
     // Also try to get session_id from response body (for Flutter Web compatibility)
-    try {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      if (data['data'] != null && data['data']['session_id'] != null) {
-        final sessionId = data['data']['session_id'] as String;
-        if (sessionId.isNotEmpty) {
-          _sessionCookie = 'PHPSESSID=$sessionId';
-          debugPrint('_setSessionCookie: Set from body: $_sessionCookie');
+    // Only try if response body is not empty
+    if (response.body.isNotEmpty) {
+      try {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (data['data'] != null && data['data']['session_id'] != null) {
+          final sessionId = data['data']['session_id'] as String;
+          if (sessionId.isNotEmpty) {
+            _sessionCookie = 'PHPSESSID=$sessionId';
+            debugPrint('_setSessionCookie: Set from body: $_sessionCookie');
+          }
         }
+      } catch (e) {
+        debugPrint('_setSessionCookie: Error parsing body: $e');
       }
-    } catch (e) {
-      debugPrint('_setSessionCookie: Error parsing body: $e');
+    } else {
+      debugPrint('_setSessionCookie: Response body is empty, skipping body parsing');
     }
   }
   
@@ -202,13 +236,27 @@ class ApiService {
         orElse: () => UserRole.client,
       );
       
-      // Handle is_verified which might be int or bool
+      // Handle is_verified which might be int, bool, or String
       bool isVerified = false;
       if (json['is_verified'] != null) {
         if (json['is_verified'] is bool) {
-          isVerified = json['is_verified'];
+          isVerified = json['is_verified'] as bool;
         } else if (json['is_verified'] is int) {
-          isVerified = json['is_verified'] == 1;
+          isVerified = (json['is_verified'] as int) == 1;
+        } else if (json['is_verified'] is String) {
+          isVerified = json['is_verified'] == '1' || json['is_verified'].toLowerCase() == 'true';
+        }
+      }
+      
+      // Handle is_featured which might be int, bool, or String
+      bool isFeatured = false;
+      if (json['is_featured'] != null) {
+        if (json['is_featured'] is bool) {
+          isFeatured = json['is_featured'] as bool;
+        } else if (json['is_featured'] is int) {
+          isFeatured = (json['is_featured'] as int) == 1;
+        } else if (json['is_featured'] is String) {
+          isFeatured = json['is_featured'] == '1' || json['is_featured'].toLowerCase() == 'true';
         }
       }
       
@@ -216,26 +264,27 @@ class ApiService {
       double rating = 0.0;
       if (json['rating'] != null) {
         if (json['rating'] is double) {
-          rating = json['rating'];
+          rating = json['rating'] as double;
         } else if (json['rating'] is int) {
           rating = (json['rating'] as int).toDouble();
         } else if (json['rating'] is String) {
-          rating = double.tryParse(json['rating']) ?? 0.0;
+          rating = double.tryParse(json['rating'] as String) ?? 0.0;
         }
       }
       
       return User(
         id: json['id']?.toString() ?? '',
-        name: json['name'] ?? '',
-        email: json['email'] ?? '',
-        phone: json['phone'] ?? '',
+        name: json['name']?.toString() ?? '',
+        email: json['email']?.toString() ?? '',
+        phone: json['phone']?.toString() ?? '',
         role: role,
-        profileImage: json['profile_image'],
-        location: json['location'],
+        profileImage: getFullImageUrl(json['profile_image']?.toString()),
+        location: json['location']?.toString(),
         joinedAt: json['created_at'] != null 
-            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
             : DateTime.now(),
         isVerified: isVerified,
+        isFeatured: isFeatured,
         rating: rating,
         reviewCount: json['review_count'] ?? 0,
       );
@@ -464,18 +513,114 @@ class ApiService {
     }
   }
   
+  // ==================== SKILLS API ====================
+
+  /// Get all available skills (master list) - public, no auth required
+  static Future<ApiResponse> getAllSkills() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/skills.php'),
+        headers: _headers,
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Network error: ${e.toString()}',
+      );
+    }
+  }
+
+  /// Get all categories (public - no auth required)
+  static Future<ApiResponse> getCategories() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/categories.php'),
+        headers: _headers,
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Network error: ${e.toString()}',
+      );
+    }
+  }
+
+  /// Get fundi's current skills
+  static Future<ApiResponse> getMySkills() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/fundi/skills.php?action=my_skills'),
+        headers: _headers,
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Network error: ${e.toString()}',
+      );
+    }
+  }
+  
+  /// Add new skill to master list (requires authentication)
+  static Future<ApiResponse> addSkill(String skillName, {String? category}) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/skills.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'name': skillName,
+          if (category != null) 'category': category,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Network error: ${e.toString()}',
+      );
+    }
+  }
+  
+  /// Update fundi's skills
+  static Future<ApiResponse> updateMySkills(List<String> skills) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/fundi/skills.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'skills': skills,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Network error: ${e.toString()}',
+      );
+    }
+  }
+  
   // ==================== CLIENT API ====================
   
   /// Get client dashboard data
   static Future<ApiResponse> getClientDashboard() async {
     try {
+      final uri = Uri.parse('$baseUrl/client/dashboard.php');
+      debugPrint('ApiService.getClientDashboard: Calling $uri');
+      
       final response = await http.get(
-        Uri.parse('$baseUrl/client/dashboard.php'),
+        uri,
         headers: _headers,
       );
       
+      debugPrint('ApiService.getClientDashboard: Response status: ${response.statusCode}');
+      debugPrint('ApiService.getClientDashboard: Response body: ${response.body}');
+      
       return _handleResponse(response);
     } catch (e) {
+      debugPrint('ApiService.getClientDashboard: Exception: $e');
       return ApiResponse(
         success: false,
         message: 'Network error: ${e.toString()}',
@@ -616,6 +761,90 @@ class ApiService {
     }
   }
   
+  // ==================== QUOTATIONS API ====================
+  
+  /// Submit a quotation for an accepted job
+  static Future<ApiResponse> submitQuotation({
+    required String jobId,
+    required double amount,
+    required String description,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/messages/quotations.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'job_id': jobId,
+          'amount': amount,
+          'description': description,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Get quotations for a specific job (for client)
+  static Future<ApiResponse> getJobQuotations(String jobId) async {
+    try {
+      final uri = Uri.parse('$baseUrl/messages/quotations.php').replace(
+        queryParameters: {'action': 'job', 'job_id': jobId},
+      );
+      final response = await http.get(uri, headers: _headers);
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Get quotations submitted by current fundi
+  static Future<ApiResponse> getMyQuotations() async {
+    try {
+      final uri = Uri.parse('$baseUrl/messages/quotations.php').replace(
+        queryParameters: {'action': 'my_quotations'},
+      );
+      final response = await http.get(uri, headers: _headers);
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Accept a quotation (client)
+  static Future<ApiResponse> acceptQuotation(String quotationId) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/messages/quotations.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'quotation_id': quotationId,
+          'action': 'accept',
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Reject a quotation (client)
+  static Future<ApiResponse> rejectQuotation(String quotationId) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/messages/quotations.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'quotation_id': quotationId,
+          'action': 'reject',
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
   // ==================== ADMIN API ====================
   
   /// Get admin dashboard data
@@ -728,9 +957,49 @@ class ApiService {
         Uri.parse('$baseUrl/admin/jobs.php'),
         headers: _headers,
         body: jsonEncode({
-          'action': 'update_status',
+          'action': 'update',
           'job_id': jobId,
           'status': status,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Update job featured status (admin)
+  static Future<ApiResponse> updateJobFeatured({
+    required String jobId,
+    required bool isFeatured,
+  }) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/admin/jobs.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'job_id': jobId,
+          'is_featured': isFeatured ? 1 : 0,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Update user featured status (admin)
+  static Future<ApiResponse> updateUserFeatured({
+    required String userId,
+    required bool isFeatured,
+  }) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/admin/users.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'user_id': userId,
+          'is_featured': isFeatured ? 1 : 0,
         }),
       );
       return _handleResponse(response);
@@ -765,49 +1034,84 @@ class ApiService {
     }
   }
   
-  /// Create category (admin)
+  /// Create category (admin) - with optional image upload
   static Future<ApiResponse> createCategory({
     required String name,
     required String description,
-    String? icon,
+    String? icon, // Can be file path for image upload
   }) async {
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/admin/categories.php'),
-        headers: _headers,
-        body: jsonEncode({
-          'action': 'create',
-          'name': name,
-          'description': description,
-          if (icon != null) 'icon': icon,
-        }),
-      );
-      return _handleResponse(response);
+      // Check if icon is a file path (for image upload)
+      if (icon != null && (icon.startsWith('/') || icon.startsWith('C:') || icon.startsWith('D:'))) {
+        // Upload with image file
+        final request = http.MultipartRequest(
+          'POST',
+          Uri.parse('$baseUrl/admin/categories.php'),
+        );
+        request.headers.addAll(_headers);
+        request.fields['name'] = name;
+        request.fields['description'] = description;
+        request.files.add(await http.MultipartFile.fromPath('icon_image', icon));
+        
+        final streamedResponse = await request.send();
+        final response = await http.Response.fromStream(streamedResponse);
+        return _handleResponse(response);
+      } else {
+        // Send as JSON (for emoji icons)
+        final response = await http.post(
+          Uri.parse('$baseUrl/admin/categories.php'),
+          headers: _headers,
+          body: jsonEncode({
+            'name': name,
+            'description': description,
+            if (icon != null) 'icon': icon,
+          }),
+        );
+        return _handleResponse(response);
+      }
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
     }
   }
   
-  /// Update category (admin)
+  /// Update category (admin) - with optional image upload
   static Future<ApiResponse> updateCategory({
     required String categoryId,
     required String name,
     required String description,
-    String? icon,
+    String? icon, // Can be file path for image upload
   }) async {
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/admin/categories.php'),
-        headers: _headers,
-        body: jsonEncode({
-          'action': 'update',
-          'category_id': categoryId,
-          'name': name,
-          'description': description,
-          if (icon != null) 'icon': icon,
-        }),
-      );
-      return _handleResponse(response);
+      // Check if icon is a file path (for image upload)
+      if (icon != null && (icon.startsWith('/') || icon.startsWith('C:') || icon.startsWith('D:'))) {
+        // Upload with image file
+        final request = http.MultipartRequest(
+          'PUT',
+          Uri.parse('$baseUrl/admin/categories.php'),
+        );
+        request.headers.addAll(_headers);
+        request.fields['category_id'] = categoryId;
+        request.fields['name'] = name;
+        request.fields['description'] = description;
+        request.files.add(await http.MultipartFile.fromPath('icon_image', icon));
+        
+        final streamedResponse = await request.send();
+        final response = await http.Response.fromStream(streamedResponse);
+        return _handleResponse(response);
+      } else {
+        // Send as JSON (for emoji icons or URLs)
+        final response = await http.put(
+          Uri.parse('$baseUrl/admin/categories.php'),
+          headers: _headers,
+          body: jsonEncode({
+            'category_id': categoryId,
+            'name': name,
+            'description': description,
+            if (icon != null) 'icon': icon,
+          }),
+        );
+        return _handleResponse(response);
+      }
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
     }
@@ -817,8 +1121,11 @@ class ApiService {
   static Future<ApiResponse> deleteCategory(String categoryId) async {
     try {
       final response = await http.delete(
-        Uri.parse('$baseUrl/admin/categories.php?category_id=$categoryId'),
+        Uri.parse('$baseUrl/admin/categories.php'),
         headers: _headers,
+        body: jsonEncode({
+          'category_id': categoryId,
+        }),
       );
       return _handleResponse(response);
     } catch (e) {
@@ -864,6 +1171,265 @@ class ApiService {
     }
   }
   
+  /// Convert XFile to base64 string (for Flutter Web)
+  static Future<String?> _convertXFileToBase64(String imagePath) async {
+    try {
+      // For web, we need to read the file as bytes and convert to base64
+      if (kIsWeb) {
+        // For web, we can't directly read the file path
+        // Return the path itself - we'll handle it differently
+        return null;
+      } else {
+        // For native, read the file
+        final file = File(imagePath);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          return base64Encode(bytes);
+        }
+      }
+    } catch (e) {
+      debugPrint('_convertXFileToBase64 error: $e');
+    }
+    return null;
+  }
+
+  /// Update profile picture
+  static Future<ApiResponse> updateProfilePicture(String imagePath) async {
+    try {
+      // Use multipart for native platforms
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('$baseUrl/user/profile.php'),
+      );
+      request.headers.addAll(_headers);
+      
+      // Check if file exists and use multipart upload
+      if (!kIsWeb) {
+        // Native platform - use multipart file
+        request.files.add(await http.MultipartFile.fromPath('profile_image', imagePath));
+        
+        final streamedResponse = await request.send();
+        final response = await http.Response.fromStream(streamedResponse);
+        
+        final result = _handleResponse(response);
+        
+        // Update local user if successful - convert to full URL
+        if (result.success && result.data?['profile_image'] != null && _currentUser != null) {
+          _currentUser = _currentUser!.copyWith(
+            profileImage: getFullImageUrl(result.data['profile_image']),
+          );
+          await _saveSession();
+        }
+        
+        return result;
+      } else {
+        // For web, we need to send base64 encoded image
+        // Since we can't directly read the blob URL in Dart,
+        // we'll send the path as-is and let the user know
+        // Note: In production, you'd use html.file_input to read the file
+        return ApiResponse(
+          success: false,
+          message: 'Please use the mobile app for profile picture upload.',
+        );
+      }
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Post a new job (client)
+  static Future<ApiResponse> postJob({
+    required String title,
+    required String description,
+    required String categoryId,
+    required double budget,
+    required String location,
+    List<String>? requiredSkills,
+    List<String>? imagePaths,
+    String? videoPath, // Optional video path
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/client/jobs.php');
+      
+      // Check if we have images or video to upload
+      if ((imagePaths != null && imagePaths.isNotEmpty) || (videoPath != null && videoPath.isNotEmpty)) {
+        // Check if running on web
+        if (kIsWeb) {
+          // For web, we need to send images as base64
+          // Read images and convert to base64
+          List<String> imagesBase64 = [];
+          if (imagePaths != null && videoPath == null) {
+            // Note: In Flutter Web, we can't read files directly from paths
+            // For now, send job without images on web
+            // The user would need to use the mobile app for images
+            debugPrint('Web platform: Cannot upload images directly. Use mobile app.');
+          }
+          
+          // Send with base64 images if we have them, otherwise send without
+          if (imagesBase64.isNotEmpty) {
+            final response = await http.post(
+              uri,
+              headers: _headers,
+              body: jsonEncode({
+                'title': title,
+                'description': description,
+                'category_id': categoryId,
+                'budget': budget,
+                'location': location,
+                if (requiredSkills != null) 'required_skills': requiredSkills,
+                'images_base64': imagesBase64,
+              }),
+            );
+            return _handleResponse(response);
+          } else {
+            // No base64 images, send without
+            final response = await http.post(
+              uri,
+              headers: _headers,
+              body: jsonEncode({
+                'title': title,
+                'description': description,
+                'category_id': categoryId,
+                'budget': budget,
+                'location': location,
+                if (requiredSkills != null) 'required_skills': requiredSkills,
+              }),
+            );
+            return _handleResponse(response);
+          }
+        } else {
+          // Use multipart request for native platforms
+          final request = http.MultipartRequest('POST', uri);
+          request.headers.addAll(_headers);
+          request.fields['title'] = title;
+          request.fields['description'] = description;
+          request.fields['category_id'] = categoryId;
+          request.fields['budget'] = budget.toString();
+          request.fields['location'] = location;
+          if (requiredSkills != null) {
+            request.fields['required_skills'] = jsonEncode(requiredSkills);
+          }
+          
+          // Add up to 3 images (only if no video)
+          if (imagePaths != null && videoPath == null) {
+            for (int i = 0; i < imagePaths.length && i < 3; i++) {
+              request.files.add(await http.MultipartFile.fromPath('image_$i', imagePaths[i]));
+            }
+          }
+          
+          // Add video (only if no images)
+          if (videoPath != null && videoPath.isNotEmpty && (imagePaths == null || imagePaths.isEmpty)) {
+            request.files.add(await http.MultipartFile.fromPath('video', videoPath));
+          }
+          
+          final streamedResponse = await request.send();
+          final response = await http.Response.fromStream(streamedResponse);
+          return _handleResponse(response);
+        }
+      } else {
+        // Use regular JSON request for jobs without images
+        final response = await http.post(
+          uri,
+          headers: _headers,
+          body: jsonEncode({
+            'title': title,
+            'description': description,
+            'category_id': categoryId,
+            'budget': budget,
+            'location': location,
+            if (requiredSkills != null) 'required_skills': requiredSkills,
+          }),
+        );
+        return _handleResponse(response);
+      }
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+
+  /// Check if running on web platform
+  static bool get isWebPlatform => kIsWeb;
+  
+  /// Apply for a job (fundi)
+  static Future<ApiResponse> applyForJob({
+    required String jobId,
+    required double proposedBid,
+    required String coverLetter,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/fundi/apply.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'job_id': jobId,
+          'proposed_bid': proposedBid,
+          'cover_letter': coverLetter,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Accept application (client)
+  static Future<ApiResponse> acceptApplication(String applicationId) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/client/applications.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'action': 'accept',
+          'application_id': applicationId,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Mark job as complete (fundi)
+  static Future<ApiResponse> markJobComplete(String jobId) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/fundi/jobs.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'action': 'complete',
+          'job_id': jobId,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Submit review
+  static Future<ApiResponse> submitReview({
+    required String jobId,
+    required String toUserId,
+    required double rating,
+    String? comment,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/user/review.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'job_id': jobId,
+          'to_user_id': toUserId,
+          'rating': rating,
+          if (comment != null) 'comment': comment,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
   // ==================== HOMEPAGE API ====================
   
   /// Get homepage data (featured fundis and jobs)
@@ -875,6 +1441,37 @@ class ApiService {
       );
       return _handleResponse(response);
     } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Get all open jobs (public endpoint - no auth required)
+  static Future<ApiResponse> getAllJobs({
+    String? category,
+    String? search,
+    double? minBudget,
+    double? maxBudget,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    try {
+      final queryParams = <String, String>{};
+      if (category != null) queryParams['category'] = category;
+      if (search != null) queryParams['search'] = search;
+      if (minBudget != null) queryParams['min_budget'] = minBudget.toString();
+      if (maxBudget != null) queryParams['max_budget'] = maxBudget.toString();
+      queryParams['limit'] = limit.toString();
+      queryParams['offset'] = offset.toString();
+      
+      final uri = Uri.parse('$baseUrl/jobs/all.php').replace(queryParameters: queryParams);
+      debugPrint('ApiService.getAllJobs: Calling $uri');
+      
+      final response = await http.get(uri, headers: _headers);
+      debugPrint('ApiService.getAllJobs: Response status: ${response.statusCode}');
+      debugPrint('ApiService.getAllJobs: Response body: ${response.body}');
+      return _handleResponse(response);
+    } catch (e) {
+      debugPrint('ApiService.getAllJobs: Exception: $e');
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
     }
   }
@@ -907,12 +1504,56 @@ class ApiService {
     }
   }
   
+  // ==================== LOCATION API ====================
+  
+  /// Update user's location
+  static Future<ApiResponse> updateLocation({
+    required double latitude,
+    required double longitude,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/user/location.php'),
+        headers: _headers,
+        body: jsonEncode({
+          'latitude': latitude,
+          'longitude': longitude,
+        }),
+      );
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
+  /// Get nearby users (fundis for clients, clients for fundis)
+  static Future<ApiResponse> getNearbyUsers({double radius = 10}) async {
+    try {
+      final uri = Uri.parse('$baseUrl/user/location.php').replace(
+        queryParameters: {'radius': radius.toString()},
+      );
+      final response = await http.get(uri, headers: _headers);
+      return _handleResponse(response);
+    } catch (e) {
+      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+    }
+  }
+  
   // ==================== HELPER METHODS ====================
   
   /// Handle HTTP response
   static ApiResponse _handleResponse(http.Response response) {
     // Extract session cookie from response headers and body
     _setSessionCookie(response);
+    
+    // Check if response body is empty
+    if (response.body.isEmpty) {
+      debugPrint('_handleResponse: Response body is empty');
+      return ApiResponse(
+        success: false,
+        message: 'Server returned an empty response. Please try again.',
+      );
+    }
     
     try {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -1009,13 +1650,27 @@ class ApiResponse {
         orElse: () => UserRole.client,
       );
       
-      // Handle is_verified which might be int or bool
+      // Handle is_verified which might be int, bool, or String
       bool isVerified = false;
       if (json['is_verified'] != null) {
         if (json['is_verified'] is bool) {
-          isVerified = json['is_verified'];
+          isVerified = json['is_verified'] as bool;
         } else if (json['is_verified'] is int) {
-          isVerified = json['is_verified'] == 1;
+          isVerified = (json['is_verified'] as int) == 1;
+        } else if (json['is_verified'] is String) {
+          isVerified = json['is_verified'] == '1' || json['is_verified'].toLowerCase() == 'true';
+        }
+      }
+      
+      // Handle is_featured which might be int, bool, or String
+      bool isFeatured = false;
+      if (json['is_featured'] != null) {
+        if (json['is_featured'] is bool) {
+          isFeatured = json['is_featured'] as bool;
+        } else if (json['is_featured'] is int) {
+          isFeatured = (json['is_featured'] as int) == 1;
+        } else if (json['is_featured'] is String) {
+          isFeatured = json['is_featured'] == '1' || json['is_featured'].toLowerCase() == 'true';
         }
       }
       
@@ -1023,26 +1678,27 @@ class ApiResponse {
       double rating = 0.0;
       if (json['rating'] != null) {
         if (json['rating'] is double) {
-          rating = json['rating'];
+          rating = json['rating'] as double;
         } else if (json['rating'] is int) {
           rating = (json['rating'] as int).toDouble();
         } else if (json['rating'] is String) {
-          rating = double.tryParse(json['rating']) ?? 0.0;
+          rating = double.tryParse(json['rating'] as String) ?? 0.0;
         }
       }
       
       return User(
         id: json['id']?.toString() ?? '',
-        name: json['name'] ?? '',
-        email: json['email'] ?? '',
-        phone: json['phone'] ?? '',
+        name: json['name']?.toString() ?? '',
+        email: json['email']?.toString() ?? '',
+        phone: json['phone']?.toString() ?? '',
         role: role,
-        profileImage: json['profile_image'],
-        location: json['location'],
+        profileImage: ApiService.getFullImageUrl(json['profile_image']?.toString()),
+        location: json['location']?.toString(),
         joinedAt: json['created_at'] != null 
-            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
             : DateTime.now(),
         isVerified: isVerified,
+        isFeatured: isFeatured,
         rating: rating,
         reviewCount: json['review_count'] ?? 0,
       );
@@ -1054,32 +1710,38 @@ class ApiResponse {
   /// Parse fundi from JSON
   static Fundi? parseFundi(Map<String, dynamic> json) {
     try {
-      // Handle is_verified and is_featured which might be int or bool
+      // Handle is_verified, is_featured, is_available which might be int, bool, or String
       bool isVerified = false;
       bool isFeatured = false;
       bool isAvailable = true;
       
       if (json['is_verified'] != null) {
         if (json['is_verified'] is bool) {
-          isVerified = json['is_verified'];
+          isVerified = json['is_verified'] as bool;
         } else if (json['is_verified'] is int) {
-          isVerified = json['is_verified'] == 1;
+          isVerified = (json['is_verified'] as int) == 1;
+        } else if (json['is_verified'] is String) {
+          isVerified = json['is_verified'] == '1' || json['is_verified'].toLowerCase() == 'true';
         }
       }
       
       if (json['is_featured'] != null) {
         if (json['is_featured'] is bool) {
-          isFeatured = json['is_featured'];
+          isFeatured = json['is_featured'] as bool;
         } else if (json['is_featured'] is int) {
-          isFeatured = json['is_featured'] == 1;
+          isFeatured = (json['is_featured'] as int) == 1;
+        } else if (json['is_featured'] is String) {
+          isFeatured = json['is_featured'] == '1' || json['is_featured'].toLowerCase() == 'true';
         }
       }
       
       if (json['is_available'] != null) {
         if (json['is_available'] is bool) {
-          isAvailable = json['is_available'];
+          isAvailable = json['is_available'] as bool;
         } else if (json['is_available'] is int) {
-          isAvailable = json['is_available'] == 1;
+          isAvailable = (json['is_available'] as int) == 1;
+        } else if (json['is_available'] is String) {
+          isAvailable = json['is_available'] == '1' || json['is_available'].toLowerCase() == 'true';
         }
       }
       
@@ -1119,12 +1781,59 @@ class ApiResponse {
         }
       }
       
+      // Handle skills - could be List, String (JSON encoded), or null
+      List<String> skills = [];
+      if (json['skills'] != null) {
+        if (json['skills'] is List) {
+          skills = List<String>.from(json['skills']);
+        } else if (json['skills'] is String) {
+          // Try to parse JSON string
+          try {
+            final parsed = jsonDecode(json['skills']) as List<dynamic>;
+            skills = parsed.map((e) => e.toString()).toList();
+          } catch (e) {
+            // If parsing fails, treat as single skill
+            skills = [json['skills']];
+          }
+        }
+      }
+      
+      // Handle certifications - could be List, String (JSON encoded), or null
+      List<String> certifications = [];
+      if (json['certifications'] != null) {
+        if (json['certifications'] is List) {
+          certifications = List<String>.from(json['certifications']);
+        } else if (json['certifications'] is String) {
+          try {
+            final parsed = jsonDecode(json['certifications']) as List<dynamic>;
+            certifications = parsed.map((e) => e.toString()).toList();
+          } catch (e) {
+            certifications = [json['certifications']];
+          }
+        }
+      }
+      
+      // Handle languages - could be List, String (JSON encoded), or null
+      List<String> languages = ['English'];
+      if (json['languages'] != null) {
+        if (json['languages'] is List) {
+          languages = List<String>.from(json['languages']);
+        } else if (json['languages'] is String) {
+          try {
+            final parsed = jsonDecode(json['languages']) as List<dynamic>;
+            languages = parsed.map((e) => e.toString()).toList();
+          } catch (e) {
+            languages = [json['languages']];
+          }
+        }
+      }
+      
       return Fundi(
         id: json['id']?.toString() ?? '',
         name: json['name'] ?? '',
         email: json['email'] ?? '',
         phone: json['phone'] ?? '',
-        profileImage: json['profile_image'],
+        profileImage: ApiService.getFullImageUrl(json['profile_image']),
         location: json['location'],
         joinedAt: json['created_at'] != null 
             ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
@@ -1135,13 +1844,13 @@ class ApiResponse {
         reviewCount: json['review_count'] ?? 0,
         title: json['title'] ?? '',
         bio: json['bio'] ?? '',
-        skills: List<String>.from(json['skills'] ?? []),
-        certifications: List<String>.from(json['certifications'] ?? []),
+        skills: skills,
+        certifications: certifications,
         hourlyRate: hourlyRate,
         jobsCompleted: json['jobs_completed'] ?? 0,
         earnings: earnings,
         isAvailable: isAvailable,
-        languages: List<String>.from(json['languages'] ?? ['English']),
+        languages: languages,
       );
     } catch (e) {
       return null;
@@ -1195,6 +1904,48 @@ class ApiFundiDashboard {
         }
       }
       
+      // Handle requiredSkills - could be List, String (JSON encoded), or null
+      List<String> requiredSkills = [];
+      if (json['required_skills'] != null) {
+        if (json['required_skills'] is List) {
+          requiredSkills = List<String>.from(json['required_skills']);
+        } else if (json['required_skills'] is String) {
+          try {
+            final parsed = jsonDecode(json['required_skills']) as List<dynamic>;
+            requiredSkills = parsed.map((e) => e.toString()).toList();
+          } catch (e) {
+            requiredSkills = [json['required_skills']];
+          }
+        }
+      }
+      
+      // Handle attachments - could be List, String (JSON encoded), or null
+      List<String> attachments = [];
+      if (json['attachments'] != null) {
+        if (json['attachments'] is List) {
+          attachments = List<String>.from(json['attachments']);
+        } else if (json['attachments'] is String) {
+          try {
+            final parsed = jsonDecode(json['attachments']) as List<dynamic>;
+            attachments = parsed.map((e) => e.toString()).toList();
+          } catch (e) {
+            attachments = [json['attachments']];
+          }
+        }
+      }
+      
+      // Handle is_featured which might be int, bool, or null
+      bool isFeatured = false;
+      if (json['is_featured'] != null) {
+        if (json['is_featured'] is bool) {
+          isFeatured = json['is_featured'] as bool;
+        } else if (json['is_featured'] is int) {
+          isFeatured = (json['is_featured'] as int) == 1;
+        } else if (json['is_featured'] is String) {
+          isFeatured = json['is_featured'] == '1' || json['is_featured'].toLowerCase() == 'true';
+        }
+      }
+      
       return Job(
         id: json['unique_id'] ?? json['id']?.toString() ?? '',
         title: json['title'] ?? '',
@@ -1211,9 +1962,9 @@ class ApiFundiDashboard {
             ? DateTime.tryParse(json['deadline']) 
             : null,
         status: _parseJobStatus(json['status']),
-        requiredSkills: List<String>.from(json['required_skills'] ?? []),
-        attachments: List<String>.from(json['attachments'] ?? []),
-        isFeatured: json['is_featured'] ?? false,
+        requiredSkills: requiredSkills,
+        attachments: attachments,
+        isFeatured: isFeatured,
         applicationsCount: json['applications_count'] ?? 0,
       );
     }).toList();
@@ -1278,32 +2029,60 @@ class ApiFundiDashboard {
   }
   
   static List<Message> _parseMessages(List<dynamic> list) {
-    return list.map((json) => Message(
-      id: json['unique_id'] ?? json['id']?.toString() ?? '',
-      senderId: json['sender_id']?.toString() ?? '',
-      receiverId: json['receiver_id']?.toString() ?? '',
-      content: json['content'] ?? '',
-      timestamp: json['created_at'] != null 
-          ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
-          : DateTime.now(),
-      isRead: json['is_read'] ?? false,
-      jobId: json['job_id']?.toString(),
-    )).toList();
+    return list.map((json) {
+      // Handle is_read which might be int, bool, or null
+      bool isRead = false;
+      if (json['is_read'] != null) {
+        if (json['is_read'] is bool) {
+          isRead = json['is_read'] as bool;
+        } else if (json['is_read'] is int) {
+          isRead = (json['is_read'] as int) == 1;
+        } else if (json['is_read'] is String) {
+          isRead = json['is_read'] == '1' || json['is_read'].toLowerCase() == 'true';
+        }
+      }
+      
+      return Message(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        senderId: json['sender_id']?.toString() ?? '',
+        receiverId: json['receiver_id']?.toString() ?? '',
+        content: json['content'] ?? '',
+        timestamp: json['created_at'] != null 
+            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            : DateTime.now(),
+        isRead: isRead,
+        jobId: json['job_id']?.toString(),
+      );
+    }).toList();
   }
   
   static List<AppNotification> _parseNotifications(List<dynamic> list) {
-    return list.map((json) => AppNotification(
-      id: json['unique_id'] ?? json['id']?.toString() ?? '',
-      userId: json['user_id']?.toString() ?? '',
-      title: json['title'] ?? '',
-      body: json['body'] ?? '',
-      timestamp: json['created_at'] != null 
-          ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
-          : DateTime.now(),
-      isRead: json['is_read'] ?? false,
-      actionId: json['action_id'],
-      actionType: json['action_type'],
-    )).toList();
+    return list.map((json) {
+      // Handle is_read which might be int, bool, or null
+      bool isRead = false;
+      if (json['is_read'] != null) {
+        if (json['is_read'] is bool) {
+          isRead = json['is_read'] as bool;
+        } else if (json['is_read'] is int) {
+          isRead = (json['is_read'] as int) == 1;
+        } else if (json['is_read'] is String) {
+          isRead = json['is_read'] == '1' || json['is_read'].toLowerCase() == 'true';
+        }
+      }
+      
+      return AppNotification(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        userId: json['user_id']?.toString() ?? '',
+        title: json['title'] ?? '',
+        body: json['body'] ?? '',
+        timestamp: json['created_at'] != null 
+            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            : DateTime.now(),
+        isRead: isRead,
+        actionId: json['action_id'],
+        actionType: json['action_type'],
+      );
+    }).toList();
   }
   
   static List<Review> _parseReviews(List<dynamic> list) {
@@ -1391,6 +2170,281 @@ class DashboardStats {
       rating: rating,
       reviewCount: json['review_count'] ?? 0,
       jobsCompleted: json['jobs_completed'] ?? 0,
+    );
+  }
+}
+
+/// Client Dashboard data model (API response)
+class ApiClientDashboard {
+  final List<Job> myJobs;
+  final List<JobApplication> receivedApplications;
+  final List<Message> messages;
+  final List<AppNotification> notifications;
+  final List<Review> reviewsGiven;
+  final ClientDashboardStats stats;
+  
+  ApiClientDashboard({
+    required this.myJobs,
+    required this.receivedApplications,
+    required this.messages,
+    required this.notifications,
+    required this.reviewsGiven,
+    required this.stats,
+  });
+  
+  factory ApiClientDashboard.fromJson(Map<String, dynamic> json) {
+    return ApiClientDashboard(
+      myJobs: _parseClientJobs(json['my_jobs'] ?? []),
+      receivedApplications: _parseClientApplications(json['received_applications'] ?? []),
+      messages: _parseMessages(json['messages'] ?? []),
+      notifications: _parseNotifications(json['notifications'] ?? []),
+      reviewsGiven: _parseReviews(json['reviews_given'] ?? []),
+      stats: ClientDashboardStats.fromJson(json['stats'] ?? {}),
+    );
+  }
+  
+  static List<Job> _parseClientJobs(List<dynamic> list) {
+    return list.map((json) {
+      double budget = 0.0;
+      if (json['budget'] != null) {
+        if (json['budget'] is double) {
+          budget = json['budget'];
+        } else if (json['budget'] is int) {
+          budget = (json['budget'] as int).toDouble();
+        } else if (json['budget'] is String) {
+          budget = double.tryParse(json['budget']) ?? 0.0;
+        }
+      }
+      
+      List<String> requiredSkills = [];
+      if (json['required_skills'] != null) {
+        if (json['required_skills'] is List) {
+          requiredSkills = List<String>.from(json['required_skills']);
+        } else if (json['required_skills'] is String) {
+          try {
+            final parsed = jsonDecode(json['required_skills']) as List<dynamic>;
+            requiredSkills = parsed.map((e) => e.toString()).toList();
+          } catch (e) {
+            requiredSkills = [json['required_skills']];
+          }
+        }
+      }
+      
+      List<String> attachments = [];
+      if (json['attachments'] != null) {
+        if (json['attachments'] is List) {
+          attachments = List<String>.from(json['attachments']);
+        } else if (json['attachments'] is String) {
+          try {
+            final parsed = jsonDecode(json['attachments']) as List<dynamic>;
+            attachments = parsed.map((e) => e.toString()).toList();
+          } catch (e) {
+            attachments = [json['attachments']];
+          }
+        }
+      }
+      
+      return Job(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        title: json['title'] ?? '',
+        description: json['description'] ?? '',
+        categoryId: json['category_id']?.toString() ?? '',
+        clientId: json['client_id']?.toString() ?? '',
+        assignedFundiId: json['assigned_fundi_id']?.toString(),
+        budget: budget,
+        location: json['location'] ?? '',
+        postedAt: json['posted_at'] != null 
+            ? DateTime.tryParse(json['posted_at']) ?? DateTime.now()
+            : DateTime.now(),
+        deadline: json['deadline'] != null 
+            ? DateTime.tryParse(json['deadline']) 
+            : null,
+        status: _parseJobStatus(json['status']),
+        requiredSkills: requiredSkills,
+        attachments: attachments,
+        isFeatured: json['is_featured'] ?? false,
+        applicationsCount: json['applications_count'] ?? 0,
+      );
+    }).toList();
+  }
+  
+  static List<JobApplication> _parseClientApplications(List<dynamic> list) {
+    return list.map((json) {
+      double proposedBid = 0.0;
+      if (json['proposed_bid'] != null) {
+        if (json['proposed_bid'] is double) {
+          proposedBid = json['proposed_bid'];
+        } else if (json['proposed_bid'] is int) {
+          proposedBid = (json['proposed_bid'] as int).toDouble();
+        } else if (json['proposed_bid'] is String) {
+          proposedBid = double.tryParse(json['proposed_bid']) ?? 0.0;
+        }
+      }
+      
+      return JobApplication(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        jobId: json['job_id']?.toString() ?? '',
+        fundiId: json['fundi_id']?.toString() ?? '',
+        proposedBid: proposedBid,
+        coverLetter: json['cover_letter'] ?? '',
+        appliedAt: json['applied_at'] != null 
+            ? DateTime.tryParse(json['applied_at']) ?? DateTime.now()
+            : DateTime.now(),
+        status: _parseApplicationStatus(json['status']),
+      );
+    }).toList();
+  }
+  
+  static JobStatus _parseJobStatus(String? status) {
+    switch (status) {
+      case 'open':
+        return JobStatus.open;
+      case 'in_progress':
+        return JobStatus.inProgress;
+      case 'completed':
+        return JobStatus.completed;
+      case 'cancelled':
+        return JobStatus.cancelled;
+      default:
+        return JobStatus.open;
+    }
+  }
+  
+  static ApplicationStatus _parseApplicationStatus(String? status) {
+    switch (status) {
+      case 'pending':
+        return ApplicationStatus.pending;
+      case 'accepted':
+        return ApplicationStatus.accepted;
+      case 'rejected':
+        return ApplicationStatus.rejected;
+      case 'withdrawn':
+        return ApplicationStatus.withdrawn;
+      default:
+        return ApplicationStatus.pending;
+    }
+  }
+  
+  static List<Message> _parseMessages(List<dynamic> list) {
+    return list.map((json) {
+      bool isRead = false;
+      if (json['is_read'] != null) {
+        if (json['is_read'] is bool) {
+          isRead = json['is_read'] as bool;
+        } else if (json['is_read'] is int) {
+          isRead = (json['is_read'] as int) == 1;
+        } else if (json['is_read'] is String) {
+          isRead = json['is_read'] == '1' || json['is_read'].toLowerCase() == 'true';
+        }
+      }
+      
+      return Message(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        senderId: json['sender_id']?.toString() ?? '',
+        receiverId: json['receiver_id']?.toString() ?? '',
+        content: json['content'] ?? '',
+        timestamp: json['created_at'] != null 
+            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            : DateTime.now(),
+        isRead: isRead,
+        jobId: json['job_id']?.toString(),
+      );
+    }).toList();
+  }
+  
+  static List<AppNotification> _parseNotifications(List<dynamic> list) {
+    return list.map((json) {
+      bool isRead = false;
+      if (json['is_read'] != null) {
+        if (json['is_read'] is bool) {
+          isRead = json['is_read'] as bool;
+        } else if (json['is_read'] is int) {
+          isRead = (json['is_read'] as int) == 1;
+        } else if (json['is_read'] is String) {
+          isRead = json['is_read'] == '1' || json['is_read'].toLowerCase() == 'true';
+        }
+      }
+      
+      return AppNotification(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        userId: json['user_id']?.toString() ?? '',
+        title: json['title'] ?? '',
+        body: json['body'] ?? '',
+        timestamp: json['created_at'] != null 
+            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            : DateTime.now(),
+        isRead: isRead,
+        actionId: json['action_id'],
+        actionType: json['action_type'],
+      );
+    }).toList();
+  }
+  
+  static List<Review> _parseReviews(List<dynamic> list) {
+    return list.map((json) {
+      double rating = 0.0;
+      if (json['rating'] != null) {
+        if (json['rating'] is double) {
+          rating = json['rating'];
+        } else if (json['rating'] is int) {
+          rating = (json['rating'] as int).toDouble();
+        } else if (json['rating'] is String) {
+          rating = double.tryParse(json['rating']) ?? 0.0;
+        }
+      }
+      
+      return Review(
+        id: json['unique_id'] ?? json['id']?.toString() ?? '',
+        jobId: json['job_id']?.toString() ?? '',
+        fromUserId: json['from_user_id']?.toString() ?? '',
+        toUserId: json['to_user_id']?.toString() ?? '',
+        rating: rating,
+        comment: json['comment'] ?? '',
+        createdAt: json['created_at'] != null 
+            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            : DateTime.now(),
+      );
+    }).toList();
+  }
+}
+
+/// Client Dashboard statistics
+class ClientDashboardStats {
+  final int activeJobs;
+  final int completedJobs;
+  final double totalSpent;
+  final int pendingApplications;
+  final int jobsPosted;
+  final int reviewsGiven;
+  
+  ClientDashboardStats({
+    required this.activeJobs,
+    required this.completedJobs,
+    required this.totalSpent,
+    required this.pendingApplications,
+    required this.jobsPosted,
+    required this.reviewsGiven,
+  });
+  
+  factory ClientDashboardStats.fromJson(Map<String, dynamic> json) {
+    double totalSpent = 0.0;
+    if (json['total_spent'] != null) {
+      if (json['total_spent'] is double) {
+        totalSpent = json['total_spent'];
+      } else if (json['total_spent'] is int) {
+        totalSpent = (json['total_spent'] as int).toDouble();
+      } else if (json['total_spent'] is String) {
+        totalSpent = double.tryParse(json['total_spent']) ?? 0.0;
+      }
+    }
+    
+    return ClientDashboardStats(
+      activeJobs: json['active_jobs'] ?? 0,
+      completedJobs: json['completed_jobs'] ?? 0,
+      totalSpent: totalSpent,
+      pendingApplications: json['pending_applications'] ?? 0,
+      jobsPosted: json['jobs_posted'] ?? 0,
+      reviewsGiven: json['reviews_given'] ?? 0,
     );
   }
 }

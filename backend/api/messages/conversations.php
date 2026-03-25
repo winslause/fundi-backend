@@ -9,30 +9,23 @@
 require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
-// Enable CORS
+// Enable CORS and send session header
 enableCORS();
+sendSessionHeader();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     errorResponse('Method not allowed', 405);
 }
 
 try {
-    // Get user from token
-    $headers = getallheaders();
-    $token = $headers['Authorization'] ?? $headers['authorization'] ?? null;
-    
-    if (!$token) {
-        errorResponse('Authorization token required', 401);
+    // Check if user is logged in using session
+    if (!isLoggedIn()) {
+        errorResponse('Authentication required. Please log in', 401);
     }
     
-    $token = str_replace('Bearer ', '', $token);
-    $tokenData = json_decode(base64_decode($token), true);
+    $user = getCurrentUser();
+    $userId = $user['id'];
     
-    if (!$tokenData || !isset($tokenData['user_id'])) {
-        errorResponse('Invalid token', 401);
-    }
-    
-    $userId = $tokenData['user_id'];
     $db = getDB();
     
     // Get all unique conversations
@@ -67,7 +60,7 @@ try {
     ");
     
     $stmt->execute([
-        $userId, $userId, $userId, $userId, $userId, $userId, 
+        $userId, $userId, $userId, $userId, $userId, $userId, $userId, 
         $userId, $userId, $userId
     ]);
     

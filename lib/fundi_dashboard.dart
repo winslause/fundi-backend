@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:image_picker/image_picker.dart';
+import 'dart:io';
 import 'models.dart';
 import 'data.dart';
 import 'components.dart';
 import 'modals.dart';
 import 'auth.dart';
 import 'api_service.dart';
+import 'nearby_map.dart';
+import 'location_service.dart';
 
 class FundiDashboard extends StatefulWidget {
   final Fundi? fundi;
@@ -33,7 +37,7 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
   String get _userEmail => _currentFundi?.email ?? _currentUser?.email ?? '';
   String? get _userPhone => _currentFundi?.phone ?? _currentUser?.phone;
   String? get _userLocation => _currentFundi?.location ?? _currentUser?.location;
-  String? get _userProfileImage => _currentFundi?.profileImage ?? _currentUser?.profileImage;
+  String? get _userProfileImage => ApiService.getFullImageUrl(_currentFundi?.profileImage ?? _currentUser?.profileImage);
   DateTime get _userJoinedAt => _currentFundi?.joinedAt ?? _currentUser?.joinedAt ?? DateTime.now();
   bool get _userIsAvailable => _currentFundi?.isAvailable ?? true;
   bool get _userIsVerified => _currentFundi?.isVerified ?? false;
@@ -76,6 +80,8 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
   
   // Skills
   List<String> _selectedSkills = [];
+  List<String> _availableSkillsList = [];
+  String? _selectedSkillToAdd;
   final _newSkillController = TextEditingController();
   
   // Portfolio
@@ -83,6 +89,11 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
   final _portfolioTitleController = TextEditingController();
   final _portfolioDescriptionController = TextEditingController();
   final _portfolioImageController = TextEditingController();
+  
+  // Image picker for profile picture
+  final ImagePicker _imagePicker = ImagePicker();
+  File? _selectedProfileImage;
+  bool _isUploadingImage = false;
   
   // Filters for available jobs
   String _selectedCategory = 'All';
@@ -120,7 +131,51 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
     }
   }
   
-  void _loadFundiData() {
+  Future<void> _loadFundiData() async {
+    // Load data from API
+    final response = await ApiService.getFundiDashboard();
+    
+    if (response.success && response.data != null) {
+      final dashboard = ApiFundiDashboard.fromJson(response.data);
+      
+      setState(() {
+        // Get available jobs (excluding those applied to)
+        _availableJobs = dashboard.availableJobs;
+        
+        // Get fundi's applications
+        _myApplications = dashboard.myApplications;
+        
+        // Get jobs assigned to fundi
+        _myJobs = dashboard.myJobs;
+        
+        // Get fundi's messages
+        _messages = dashboard.messages;
+        
+        // Get fundi's notifications
+        _notifications = dashboard.notifications;
+        
+        // Get reviews received
+        _reviewsReceived = dashboard.reviews;
+      });
+    } else {
+      // Fall back to mock data if API fails
+      _loadMockData();
+      // Show error message
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Using offline data: ${response.message}'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+    }
+    
+    // Always load skills from API
+    _loadSkills();
+  }
+  
+  void _loadMockData() {
     final fundiId = _currentFundi?.id ?? _currentUser?.id ?? '';
     
     // Get available jobs (excluding those applied to)
@@ -155,6 +210,164 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
     _reviewsReceived = MockData.reviews
         .where((review) => review.toUserId == fundiId)
         .toList();
+  }
+  
+  Future<void> _loadSkills() async {
+    // Load available skills from master list
+    final skillsResponse = await ApiService.getAllSkills();
+    if (skillsResponse.success && skillsResponse.data != null) {
+      setState(() {
+        _availableSkillsList = (skillsResponse.data as List)
+            .map((s) => s['name'].toString())
+            .toList();
+      });
+    }
+    
+    // Load fundi's current skills
+    final mySkillsResponse = await ApiService.getMySkills();
+    if (mySkillsResponse.success && mySkillsResponse.data != null) {
+      setState(() {
+        _selectedSkills = List<String>.from(mySkillsResponse.data as List);
+      });
+    }
+  }
+  
+  Future<void> _addSkillFromDropdown() async {
+    if (_selectedSkillToAdd != null && !_selectedSkills.contains(_selectedSkillToAdd)) {
+      setState(() {
+        _selectedSkills.add(_selectedSkillToAdd!);
+        _selectedSkillToAdd = null;
+      });
+    }
+  }
+  
+  Future<void> _addCustomSkill() async {
+    final newSkill = _newSkillController.text.trim();
+    if (newSkill.isEmpty) return;
+    
+    // Check if skill already exists in available list
+    if (!_availableSkillsList.contains(newSkill)) {
+      // Add to master list via API
+      final response = await ApiService.addSkill(newSkill);
+      if (response.success) {
+        setState(() {
+          _availableSkillsList.add(newSkill);
+        });
+      }
+    }
+    
+    // Add to selected skills if not already there
+    if (!_selectedSkills.contains(newSkill)) {
+      setState(() {
+        _selectedSkills.add(newSkill);
+      });
+    }
+    
+    _newSkillController.clear();
+  }
+  
+  Future<void> _saveSkills() async {
+    final response = await ApiService.updateMySkills(_selectedSkills);
+    if (response.success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Skills updated successfully'),
+          backgroundColor: Color(0xFFB87333),
+        ),
+      );
+      setState(() {
+        _isEditingSkills = false;
+      });
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(response.message),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+  
+  Future<void> _pickProfileImage() async {
+    showModalBottomSheet(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera),
+              title: const Text('Take a photo'),
+              onTap: () async {
+                Navigator.pop(context);
+                final XFile? image = await _imagePicker.pickImage(
+                  source: ImageSource.camera,
+                  maxWidth: 800,
+                  maxHeight: 800,
+                  imageQuality: 85,
+                );
+                if (image != null) {
+                  setState(() {
+                    _selectedProfileImage = File(image.path);
+                  });
+                  _uploadProfileImage();
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choose from gallery'),
+              onTap: () async {
+                Navigator.pop(context);
+                final XFile? image = await _imagePicker.pickImage(
+                  source: ImageSource.gallery,
+                  maxWidth: 800,
+                  maxHeight: 800,
+                  imageQuality: 85,
+                );
+                if (image != null) {
+                  setState(() {
+                    _selectedProfileImage = File(image.path);
+                  });
+                  _uploadProfileImage();
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+  
+  Future<void> _uploadProfileImage() async {
+    if (_selectedProfileImage == null) return;
+    
+    setState(() {
+      _isUploadingImage = true;
+    });
+    
+    final response = await ApiService.updateProfilePicture(_selectedProfileImage!.path);
+    
+    setState(() {
+      _isUploadingImage = false;
+    });
+    
+    if (response.success) {
+      // Refresh user data
+      _loadFundiData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Profile picture updated successfully'),
+          backgroundColor: Color(0xFFB87333),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(response.message),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
   
   @override
@@ -385,12 +598,18 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
                 ),
                 _buildSidebarItem(
                   index: 6,
+                  icon: Icons.location_on,
+                  label: 'Nearby Clients',
+                  isMobile: isMobile,
+                ),
+                _buildSidebarItem(
+                  index: 7,
                   icon: Icons.person,
                   label: 'Profile',
                   isMobile: isMobile,
                 ),
                 _buildSidebarItem(
-                  index: 7,
+                  index: 8,
                   icon: Icons.settings,
                   label: 'Settings',
                   isMobile: isMobile,
@@ -657,9 +876,9 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
             ],
             onSelected: (value) {
               if (value == 'profile') {
-                setState(() => _selectedIndex = 6);
-              } else if (value == 'settings') {
                 setState(() => _selectedIndex = 7);
+              } else if (value == 'settings') {
+                setState(() => _selectedIndex = 8);
               } else if (value == 'logout') {
                 _showLogoutConfirmation();
               }
@@ -703,8 +922,10 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
       case 5:
         return _buildReviews(isMobile);
       case 6:
-        return _buildProfile(isMobile);
+        return _buildNearbyClients(isMobile);
       case 7:
+        return _buildProfile(isMobile);
+      case 8:
         return _buildSettings(isMobile);
       default:
         return _buildDashboard(isMobile, isTablet);
@@ -1226,6 +1447,9 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
       itemCount: jobs.length,
       itemBuilder: (context, index) {
         final job = jobs[index];
+        // Use client info from job if available
+        final clientName = job.clientName ?? MockData.getClientById(job.clientId)?.name ?? 'Unknown';
+        final clientImage = job.clientImage ?? MockData.getClientById(job.clientId)?.profileImage;
         final client = MockData.getClientById(job.clientId);
         
         return Container(
@@ -1453,6 +1677,12 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
     );
   }
   
+  // ==================== NEARBY CLIENTS ====================
+  
+  Widget _buildNearbyClients(bool isMobile) {
+    return const NearbyUsersMap(isClient: false);
+  }
+  
   // ==================== REVIEWS ====================
   
   Widget _buildReviews(bool isMobile) {
@@ -1591,6 +1821,8 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
                       SecondaryButton(
                         text: 'Manage Skills',
                         onPressed: () {
+                          // Load skills before entering edit mode
+                          _loadSkills();
                           setState(() {
                             _isEditingSkills = true;
                           });
@@ -1816,16 +2048,28 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
                   Positioned(
                     bottom: 0,
                     right: 0,
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFB87333),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.camera_alt,
-                        color: Colors.white,
-                        size: 20,
+                    child: GestureDetector(
+                      onTap: _pickProfileImage,
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFB87333),
+                          shape: BoxShape.circle,
+                        ),
+                        child: _isUploadingImage
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.camera_alt,
+                                color: Colors.white,
+                                size: 20,
+                              ),
                       ),
                     ),
                   ),
@@ -1974,6 +2218,27 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
   }
   
   Widget _buildSkillsEdit() {
+    // Filter out skills that are already selected
+    final availableSkillsToSelect = _availableSkillsList
+        .where((s) => !_selectedSkills.contains(s))
+        .toList();
+    
+    // Show loading if skills are still being fetched
+    if (_availableSkillsList.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Center(
+          child: CircularProgressIndicator(
+            color: Color(0xFFB87333),
+          ),
+        ),
+      );
+    }
+    
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -1998,54 +2263,154 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
               color: Color(0xFF2C2C2C),
             ),
           ),
+          const SizedBox(height: 8),
+          Text(
+            'Select skills from the dropdown or add your own custom skills',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey.shade600,
+            ),
+          ),
           const SizedBox(height: 16),
           
           // Current skills
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _selectedSkills.map((skill) {
-              return Chip(
-                label: Text(skill),
-                onDeleted: () {
-                  setState(() {
-                    _selectedSkills.remove(skill);
-                  });
-                },
-                deleteIconColor: const Color(0xFFB87333),
-                backgroundColor: const Color(0xFFB87333).withOpacity(0.1),
-              );
-            }).toList(),
+          if (_selectedSkills.isNotEmpty) ...[
+            const Text(
+              'Selected Skills:',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF2C2C2C),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _selectedSkills.map((skill) {
+                return Chip(
+                  label: Text(skill),
+                  onDeleted: () {
+                    setState(() {
+                      _selectedSkills.remove(skill);
+                    });
+                  },
+                  deleteIconColor: const Color(0xFFB87333),
+                  backgroundColor: const Color(0xFFB87333).withOpacity(0.1),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 20),
+          ],
+          
+          // Add skill from dropdown
+          const Text(
+            'Add Skill from List:',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF2C2C2C),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: _selectedSkillToAdd,
+                  decoration: InputDecoration(
+                    hintText: 'Select a skill',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  items: availableSkillsToSelect.map((skill) {
+                    return DropdownMenuItem(
+                      value: skill,
+                      child: Text(skill),
+                    );
+                  }).toList(),
+                  onChanged: (value) {
+                    setState(() {
+                      _selectedSkillToAdd = value;
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: _selectedSkillToAdd != null ? _addSkillFromDropdown : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFB87333),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                ),
+                child: const Text('Add'),
+              ),
+            ],
           ),
           
           const SizedBox(height: 20),
           
-          // Add new skill
+          // Divider with "or" text
+          Row(
+            children: [
+              Expanded(child: Divider(color: Colors.grey.shade300)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'OR',
+                  style: TextStyle(
+                    color: Colors.grey.shade500,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              Expanded(child: Divider(color: Colors.grey.shade300)),
+            ],
+          ),
+          
+          const SizedBox(height: 20),
+          
+          // Add custom skill
+          const Text(
+            'Add Custom Skill:',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF2C2C2C),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'If your skill is not in the list, add it here. It will be available for other fundis too.',
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.grey.shade500,
+            ),
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _newSkillController,
                   decoration: InputDecoration(
-                    hintText: 'Enter a new skill',
+                    hintText: 'Enter custom skill',
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   ),
+                  onSubmitted: (_) => _addCustomSkill(),
                 ),
               ),
               const SizedBox(width: 8),
               IconButton(
-                icon: const Icon(Icons.add, color: Color(0xFFB87333)),
-                onPressed: () {
-                  if (_newSkillController.text.isNotEmpty) {
-                    setState(() {
-                      _selectedSkills.add(_newSkillController.text);
-                      _newSkillController.clear();
-                    });
-                  }
-                },
+                icon: const Icon(Icons.add_circle, color: Color(0xFFB87333)),
+                onPressed: _addCustomSkill,
+                tooltip: 'Add custom skill',
               ),
             ],
           ),
@@ -2061,7 +2426,7 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
                   onPressed: () {
                     setState(() {
                       _isEditingSkills = false;
-                      _selectedSkills = List.from(_userSkills);
+                      _loadSkills(); // Reload skills from API
                     });
                   },
                 ),
@@ -2070,18 +2435,7 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
               Expanded(
                 child: PrimaryButton(
                   text: 'Save Skills',
-                  onPressed: () {
-                    setState(() {
-                      _isEditingSkills = false;
-                    });
-                    
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Skills updated successfully'),
-                        backgroundColor: Color(0xFFB87333),
-                      ),
-                    );
-                  },
+                  onPressed: _saveSkills,
                 ),
               ),
             ],
@@ -2568,6 +2922,7 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
       'My Jobs',
       'Messages',
       'Reviews',
+      'Nearby Clients',
       'Profile',
       'Settings',
     ];
@@ -2580,9 +2935,17 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
       message: 'Are you sure you want to logout?',
       confirmText: 'LOGOUT',
       cancelText: 'CANCEL',
-      onConfirm: () {
+      onConfirm: () async {
+        // Clear local session immediately
+        await ApiService.clearSession();
+        
+        // Call logout API to invalidate server session
+        await ApiService.logout();
+        
         // Navigate to home page
-        Navigator.pushReplacementNamed(context, '/');
+        if (mounted) {
+          Navigator.pushReplacementNamed(context, '/');
+        }
       },
     );
   }

@@ -58,6 +58,7 @@ try {
     // Get available jobs (open jobs)
     $stmt = $db->prepare("
         SELECT j.*, c.name as client_name, c.profile_image as client_image,
+               c.rating as client_rating, c.review_count as client_review_count,
                cat.name as category_name, cat.icon as category_icon
         FROM jobs j
         JOIN users c ON j.client_id = c.id
@@ -74,6 +75,8 @@ try {
         $job['attachments'] = jsonToArray($job['attachments']);
         $job['is_featured'] = (bool)$job['is_featured'];
         $job['budget'] = (float)$job['budget'];
+        $job['client_rating'] = (float)($job['client_rating'] ?? 0);
+        $job['client_review_count'] = (int)($job['client_review_count'] ?? 0);
     }
     $dashboardData['available_jobs'] = $jobs;
     
@@ -98,6 +101,7 @@ try {
     // Get my assigned jobs (jobs where I'm the assigned fundi)
     $stmt = $db->prepare("
         SELECT j.*, c.name as client_name, c.profile_image as client_image,
+               c.rating as client_rating, c.review_count as client_review_count,
                cat.name as category_name
         FROM jobs j
         JOIN users c ON j.client_id = c.id
@@ -119,6 +123,8 @@ try {
         $job['required_skills'] = jsonToArray($job['required_skills']);
         $job['attachments'] = jsonToArray($job['attachments']);
         $job['budget'] = (float)$job['budget'];
+        $job['client_rating'] = (float)($job['client_rating'] ?? 0);
+        $job['client_review_count'] = (int)($job['client_review_count'] ?? 0);
     }
     $dashboardData['my_jobs'] = $myJobs;
     

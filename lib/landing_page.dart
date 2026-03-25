@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'home_page.dart';
+import 'client_dashboard.dart';
+import 'jobs_page.dart';
 
 class LandingPage extends StatefulWidget {
   const LandingPage({super.key});
@@ -45,262 +47,130 @@ class _LandingPageState extends State<LandingPage> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    // Get screen size for responsive adjustments
-    final screenHeight = MediaQuery.of(context).size.height;
-    final isSmallScreen = screenHeight < 700;
-    
     return Scaffold(
       body: Container(
-        decoration: BoxDecoration(
+        decoration: const BoxDecoration(
           gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
             colors: [
-              Colors.brown.shade50,
-              Colors.brown.shade100,
-              Colors.orange.shade50,
+              Color(0xFF0D1B2A), // Dark navy blue
+              Color(0xFF1B263B), // Lighter navy
+              Color(0xFF415A77), // Steel blue
             ],
           ),
         ),
-        child: Center(
-          child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: FadeTransition(
-                opacity: _fadeAnimation,
-                child: SlideTransition(
-                  position: _slideAnimation,
-                  child: Container(
-                    constraints: BoxConstraints(
-                      maxWidth: 500,
-                      maxHeight: isSmallScreen ? screenHeight * 0.85 : 600,
-                    ),
-                    padding: EdgeInsets.all(isSmallScreen ? 20 : 30),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
-                      borderRadius: BorderRadius.circular(28),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.brown.shade300.withOpacity(0.3),
-                          blurRadius: 25,
-                          offset: const Offset(8, 8),
-                          spreadRadius: 1,
-                        ),
-                        BoxShadow(
-                          color: Colors.white.withOpacity(0.8),
-                          blurRadius: 15,
-                          offset: const Offset(-4, -4),
-                          spreadRadius: 1,
-                        ),
-                      ],
-                      border: Border.all(
-                        color: Colors.white.withOpacity(0.5),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            // Smaller logo for small screens
-                            Container(
-                              padding: EdgeInsets.all(isSmallScreen ? 12 : 16),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: RadialGradient(
-                                  colors: [
-                                    Colors.amber.shade700,
-                                    Colors.deepOrange.shade800,
-                                  ],
-                                  stops: const [0.3, 1.0],
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.deepOrange.shade900.withOpacity(0.4),
-                                    blurRadius: 15,
-                                    offset: const Offset(4, 4),
-                                  ),
-                                  BoxShadow(
-                                    color: Colors.amber.shade200.withOpacity(0.4),
-                                    blurRadius: 8,
-                                    offset: const Offset(-2, -2),
-                                  ),
-                                ],
-                              ),
-                              child: Icon(
-                                Icons.build_circle,
-                                size: isSmallScreen ? 50 : 60,
-                                color: Colors.white,
-                              ),
-                            ),
-                            
-                            SizedBox(height: isSmallScreen ? 16 : 20),
-                            
-                            // Title with reduced size on small screens
-                            ShaderMask(
-                              shaderCallback: (bounds) => LinearGradient(
-                                colors: [
-                                  Colors.brown.shade900,
-                                  Colors.deepOrange.shade800,
-                                  Colors.amber.shade800,
-                                ],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ).createShader(bounds),
-                              child: Text(
-                                'FUNDI MARKETPLACE',
-                                style: TextStyle(
-                                  fontSize: isSmallScreen ? 24 : 28,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 3,
-                                  color: Colors.white,
-                                  shadows: const [
-                                    Shadow(
-                                      color: Colors.black26,
-                                      offset: Offset(2, 2),
-                                      blurRadius: 4,
-                                    ),
-                                  ],
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                            
-                            SizedBox(height: isSmallScreen ? 8 : 12),
-                            
-                            // Subtitle
-                            Text(
-                              'Connect with skilled artisans',
-                              style: TextStyle(
-                                fontSize: isSmallScreen ? 14 : 16,
-                                color: Colors.brown.shade700,
-                                fontWeight: FontWeight.w500,
-                                shadows: const [
-                                  Shadow(
-                                    color: Colors.white,
-                                    offset: Offset(1, 1),
-                                    blurRadius: 2,
-                                  ),
-                                ],
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                            
-                            SizedBox(height: isSmallScreen ? 20 : 24),
-                            
-                            // Progress indicators - more compact
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _buildProgressDot(active: true, isSmall: isSmallScreen),
-                                const SizedBox(width: 6),
-                                _buildProgressDot(active: false, isSmall: isSmallScreen),
-                                const SizedBox(width: 6),
-                                _buildProgressDot(active: false, isSmall: isSmallScreen),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: FadeTransition(
+                  opacity: _fadeAnimation,
+                  child: SlideTransition(
+                    position: _slideAnimation,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        // Small logo
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(
+                              colors: [
+                                Colors.amber.shade600,
+                                Colors.deepOrange.shade700,
                               ],
                             ),
-                            
-                            SizedBox(height: isSmallScreen ? 24 : 28),
-                            
-                            // Get Started button - more compact
-                            Container(
-                              width: double.infinity,
-                              height: isSmallScreen ? 48 : 52,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(14),
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    Colors.amber.shade400,
-                                    Colors.deepOrange.shade500,
-                                  ],
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.deepOrange.shade800.withOpacity(0.4),
-                                    blurRadius: 12,
-                                    offset: const Offset(4, 4),
-                                  ),
-                                  BoxShadow(
-                                    color: Colors.amber.shade200.withOpacity(0.4),
-                                    blurRadius: 8,
-                                    offset: const Offset(-2, -2),
-                                  ),
-                                ],
-                              ),
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () {
-                                    Navigator.of(context).pushReplacement(
-                                      PageRouteBuilder(
-                                        pageBuilder: (context, animation, secondaryAnimation) => const HomePage(),
-                                        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-                                          const begin = Offset(1.0, 0.0);
-                                          const end = Offset.zero;
-                                          const curve = Curves.easeInOut;
-                                          
-                                          var tween = Tween(begin: begin, end: end).chain(CurveTween(curve: curve));
-                                          var offsetAnimation = animation.drive(tween);
-                                          
-                                          return SlideTransition(
-                                            position: offsetAnimation,
-                                            child: child,
-                                          );
-                                        },
-                                        transitionDuration: const Duration(milliseconds: 500),
-                                      ),
-                                    );
-                                  },
-                                  child: Center(
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          'GET STARTED',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: isSmallScreen ? 14 : 16,
-                                            fontWeight: FontWeight.bold,
-                                            letterSpacing: 1.5,
-                                            shadows: const [
-                                              Shadow(
-                                                color: Colors.black26,
-                                                offset: Offset(1, 1),
-                                                blurRadius: 2,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Icon(
-                                          Icons.arrow_forward,
-                                          size: isSmallScreen ? 16 : 18,
-                                          color: Colors.white,
-                                          shadows: const [
-                                            Shadow(
-                                              color: Colors.black26,
-                                              offset: Offset(1, 1),
-                                              blurRadius: 2,
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-),
-                                  ),
-                                ),
+                          ),
+                          child: const Icon(
+                            Icons.construction,
+                            size: 32,
+                            color: Colors.white,
+                          ),
+                        ),
+                        
+                        const SizedBox(height: 16),
+                        
+                        // Title
+                        const Text(
+                          'FUNDI MARKETPLACE',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 2,
+                            color: Colors.white,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        
+                        const SizedBox(height: 4),
+                        
+                        // Subtitle
+                        Text(
+                          'Connect with skilled artisans',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.blueGrey.shade200,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        
+                        const SizedBox(height: 32),
+                        
+                        // Small button links
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _buildSmallButton(
+                              icon: Icons.videocam,
+                              label: 'Post Videos',
+                              onTap: () => Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(builder: (_) => const ClientDashboard()),
                               ),
                             ),
-                            
-                            // Add a tiny bit of bottom padding for very small screens
-                            if (isSmallScreen) const SizedBox(height: 8),
+                            const SizedBox(width: 12),
+                            _buildSmallButton(
+                              icon: Icons.photo_library,
+                              label: 'Post Pics',
+                              onTap: () => Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(builder: (_) => const ClientDashboard()),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            _buildSmallButton(
+                              icon: Icons.work,
+                              label: 'Find Work',
+                              color: Colors.green,
+                              onTap: () => Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(builder: (_) => const JobsPage()),
+                              ),
+                            ),
                           ],
-                        );
-                      },
+                        ),
+                        
+                        const SizedBox(height: 24),
+                        
+                        // Get Started link
+                        TextButton(
+                          onPressed: () {
+                            Navigator.of(context).pushReplacement(
+                              MaterialPageRoute(builder: (_) => const HomePage()),
+                            );
+                          },
+                          child: const Text(
+                            'Explore More →',
+                            style: TextStyle(
+                              color: Colors.blueGrey,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -312,35 +182,37 @@ class _LandingPageState extends State<LandingPage> with SingleTickerProviderStat
     );
   }
 
-  Widget _buildProgressDot({required bool active, required bool isSmall}) {
-    return Container(
-      width: isSmall ? 10 : 12,
-      height: isSmall ? 10 : 12,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: RadialGradient(
-          colors: active
-              ? [Colors.amber.shade400, Colors.deepOrange.shade500]
-              : [Colors.grey.shade400, Colors.grey.shade600],
+  Widget _buildSmallButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    Color? color,
+  }) {
+    final buttonColor = color ?? Colors.amber.shade600;
+    
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: buttonColor.withOpacity(0.9),
+          borderRadius: BorderRadius.circular(8),
         ),
-        boxShadow: active
-            ? [
-                BoxShadow(
-                  color: Colors.deepOrange.shade400.withOpacity(0.4),
-                  blurRadius: 6,
-                  spreadRadius: 1,
-                ),
-              ]
-            : [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.15),
-                  blurRadius: 3,
-                  offset: const Offset(1, 1),
-                ),
-              ],
-        border: Border.all(
-          color: Colors.white.withOpacity(0.8),
-          width: 1,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: Colors.white),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       ),
     );

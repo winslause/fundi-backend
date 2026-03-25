@@ -1,13 +1,16 @@
 <?php
-// Enable error logging for debugging
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_log('Profile update request received');
+/**
+ * User Profile API Endpoint
+ * Handles getting and updating user profile
+ * Supports multipart form data for image upload
+ */
 
-header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Cookie, X-Requested-With');
+require_once dirname(__DIR__, 2) . '/config/database.php';
+require_once dirname(__DIR__, 2) . '/config/helpers.php';
+
+// Enable CORS and send session header
+enableCORS();
+sendSessionHeader();
 
 // Handle preflight requests
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -15,13 +18,340 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     exit;
 }
 
-require_once dirname(__DIR__, 2) . '/config/database.php';
-require_once dirname(__DIR__, 2) . '/config/helpers.php';
-
 // Get request method
 $method = $_SERVER['REQUEST_METHOD'];
 
-if ($method === 'POST') {
+if ($method === 'GET') {
+    // Get current user profile
+    if (!isLoggedIn()) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Authentication required'
+        ]);
+        exit;
+    }
+    
+    try {
+        $db = getDB();
+        $user = getCurrentUser();
+        
+        $stmt = $db->prepare("SELECT * FROM users WHERE id = ?");
+        $stmt->execute([$user['id']]);
+        $userData = $stmt->fetch();
+        
+        if (!$userData) {
+            echo json_encode([
+                'success' => false,
+                'message' => 'User not found'
+            ]);
+            exit;
+        }
+        
+        echo json_encode([
+            'success' => true,
+            'message' => 'Profile retrieved successfully',
+            'data' => [
+                'user' => [
+                    'id' => $userData['id'],
+                    'name' => $userData['name'],
+                    'email' => $userData['email'],
+                    'phone' => $userData['phone'],
+                    'location' => $userData['location'],
+                    'role' => $userData['role'],
+                    'profile_image' => $userData['profile_image'],
+                    'created_at' => $userData['created_at'],
+                    'is_verified' => (bool)$userData['is_verified']
+                ]
+            ]
+        ]);
+        
+    } catch (PDOException $e) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Database error: ' . $e->getMessage()
+        ]);
+    }
+    
+} elseif ($method === 'POST') {
+    // Get input for detection
+    $input = json_decode(file_get_contents('php://input'), true);
+    
+    // Check if this is a multipart form upload (for profile image)
+    $isMultipart = !empty($_FILES) && isset($_FILES['profile_image']);
+    
+    // Check if this is a web request with profile_image_url
+    $hasProfileImageUrl = false;
+    if ($input && isset($input['profile_image_url'])) {
+        $hasProfileImageUrl = true;
+    } elseif (isset($_POST['profile_image_url']) && !empty($_POST['profile_image_url'])) {
+        $hasProfileImageUrl = true;
+    }
+    
+    if ($isMultipart) {
+        // Handle profile image upload
+        handleProfileImageUpload();
+    } elseif ($hasProfileImageUrl) {
+        // Handle web profile image URL update
+        handleWebProfileImageUpdate();
+    } else {
+        // Handle regular JSON profile update
+        handleJsonProfileUpdate();
+    }
+    
+} else {
+    echo json_encode([
+        'success' => false,
+        'message' => 'Invalid request method'
+    ]);
+}
+
+/**
+ * Handle profile image upload
+ */
+function handleProfileImageUpload() {
+    if (!isLoggedIn()) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Authentication required'
+        ]);
+        exit;
+    }
+    
+    $user = getCurrentUser();
+    $userId = $user['id'];
+    
+    // Check if file was uploaded
+    if (!isset($_FILES['profile_image']) || $_FILES['profile_image']['error'] !== UPLOAD_ERR_OK) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Failed to upload image'
+        ]);
+        exit;
+    }
+    
+    $file = $_FILES['profile_image'];
+    $allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    
+    // Validate file type
+    $finfo = finfo_open(FILEINFO_MIME_TYPE);
+    $mimeType = finfo_file($finfo, $file['tmp_name']);
+    finfo_close($finfo);
+    
+    if (!in_array($mimeType, $allowedTypes)) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Invalid file type. Only JPG, PNG, GIF and WebP are allowed'
+        ]);
+        exit;
+    }
+    
+    // Validate file size (max 2MB)
+    if ($file['size'] > 2 * 1024 * 1024) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'File too large. Maximum size is 2MB'
+        ]);
+        exit;
+    }
+    
+    try {
+        $db = getDB();
+        
+        // Get current profile image to delete later
+        $stmt = $db->prepare("SELECT profile_image FROM users WHERE id = ?");
+        $stmt->execute([$userId]);
+        $currentUser = $stmt->fetch();
+        $oldImage = $currentUser['profile_image'];
+        
+        // Create upload directory if it doesn't exist
+        // Go up 3 levels from api/user/ to get to project root (fundi/)
+        $uploadDir = dirname(__DIR__, 3) . '/uploads/profile/';
+        if (!is_dir($uploadDir)) {
+            mkdir($uploadDir, 0755, true);
+        }
+        
+        // Generate unique filename
+        $extension = pathinfo($file['name'], PATHINFO_EXTENSION);
+        $newFilename = 'profile_' . $userId . '_' . time() . '.' . $extension;
+        $uploadPath = $uploadDir . $newFilename;
+        
+        // Move uploaded file
+        if (!move_uploaded_file($file['tmp_name'], $uploadPath)) {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Failed to save image'
+            ]);
+            exit;
+        }
+        
+        // Update database with new image path
+        $imageUrl = '/uploads/profile/' . $newFilename;
+        $stmt = $db->prepare("UPDATE users SET profile_image = ? WHERE id = ?");
+        $stmt->execute([$imageUrl, $userId]);
+        
+        // Delete old image if it was uploaded locally
+        if ($oldImage && strpos($oldImage, '/uploads/') !== false) {
+            $oldPath = dirname(__DIR__, 3) . $oldImage;
+            if (file_exists($oldPath)) {
+                unlink($oldPath);
+            }
+        }
+        
+        echo json_encode([
+            'success' => true,
+            'message' => 'Profile picture updated successfully',
+            'data' => [
+                'profile_image' => $imageUrl
+            ]
+        ]);
+        
+    } catch (PDOException $e) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Database error: ' . $e->getMessage()
+        ]);
+    }
+}
+
+/**
+ * Handle web profile image URL update (for Flutter Web)
+ * Supports both URL and base64 encoded images
+ */
+function handleWebProfileImageUpdate() {
+    // Get input (can be JSON or form data)
+    $input = json_decode(file_get_contents('php://input'), true);
+    $imageUrl = '';
+    $imageBase64 = '';
+    
+    // Check for base64 image data (for Flutter Web)
+    if ($input && isset($input['profile_image_base64'])) {
+        $imageBase64 = $input['profile_image_base64'];
+    } elseif (isset($_POST['profile_image_base64'])) {
+        $imageBase64 = $_POST['profile_image_base64'];
+    }
+    
+    // Check for image URL
+    if ($input && isset($input['profile_image_url'])) {
+        $imageUrl = sanitize($input['profile_image_url']);
+    } elseif (isset($_POST['profile_image_url'])) {
+        $imageUrl = sanitize($_POST['profile_image_url']);
+    }
+    
+    // Use session-based authentication
+    if (!isLoggedIn()) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Authentication required'
+        ]);
+        exit;
+    }
+    
+    $user = getCurrentUser();
+    $userId = $user['id'];
+    
+    try {
+        $db = getDB();
+        
+        // If base64 image provided, save it to file
+        if (!empty($imageBase64)) {
+            // Get current profile image to delete later
+            $stmt = $db->prepare("SELECT profile_image FROM users WHERE id = ?");
+            $stmt->execute([$userId]);
+            $currentUser = $stmt->fetch();
+            $oldImage = $currentUser['profile_image'];
+            
+            // Decode base64 image
+            $imageData = base64_decode($imageBase64);
+            if ($imageData === false) {
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Invalid base64 image data'
+                ]);
+                exit;
+            }
+            
+            // Determine file type from base64 data
+            $finfo = new finfo(FILEINFO_MIME_TYPE);
+            $mimeType = $finfo->buffer($imageData);
+            
+            $allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+            if (!in_array($mimeType, $allowedTypes)) {
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Invalid image type. Only JPG, PNG, GIF and WebP are allowed'
+                ]);
+                exit;
+            }
+            
+            // Set appropriate extension
+            $extension = 'jpg';
+            if ($mimeType === 'image/png') $extension = 'png';
+            elseif ($mimeType === 'image/gif') $extension = 'gif';
+            elseif ($mimeType === 'image/webp') $extension = 'webp';
+            
+            // Create upload directory if it doesn't exist
+            $uploadDir = dirname(__DIR__, 3) . '/uploads/profile/';
+            if (!is_dir($uploadDir)) {
+                mkdir($uploadDir, 0755, true);
+            }
+            
+            // Generate unique filename
+            $newFilename = 'profile_' . $userId . '_' . time() . '.' . $extension;
+            $uploadPath = $uploadDir . $newFilename;
+            
+            // Save the image file
+            if (file_put_contents($uploadPath, $imageData) === false) {
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Failed to save image'
+                ]);
+                exit;
+            }
+            
+            $imageUrl = '/uploads/profile/' . $newFilename;
+            
+            // Delete old image if it was uploaded locally
+            if ($oldImage && strpos($oldImage, '/uploads/') !== false) {
+                $oldPath = dirname(__DIR__, 3) . $oldImage;
+                if (file_exists($oldPath)) {
+                    unlink($oldPath);
+                }
+            }
+        }
+        
+        // If no image URL or base64, return error
+        if (empty($imageUrl)) {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Image is required'
+            ]);
+            exit;
+        }
+        
+        // Update with the image URL
+        $stmt = $db->prepare("UPDATE users SET profile_image = ? WHERE id = ?");
+        $stmt->execute([$imageUrl, $userId]);
+        
+        echo json_encode([
+            'success' => true,
+            'message' => 'Profile picture updated successfully',
+            'data' => [
+                'profile_image' => $imageUrl
+            ]
+        ]);
+        
+    } catch (PDOException $e) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Database error: ' . $e->getMessage()
+        ]);
+    }
+}
+
+/**
+ * Handle JSON profile update
+ */
+function handleJsonProfileUpdate() {
     // Get JSON input
     $input = json_decode(file_get_contents('php://input'), true);
     
@@ -132,10 +462,4 @@ if ($method === 'POST') {
             'message' => 'Database error: ' . $e->getMessage()
         ]);
     }
-    
-} else {
-    echo json_encode([
-        'success' => false,
-        'message' => 'Invalid request method'
-    ]);
 }

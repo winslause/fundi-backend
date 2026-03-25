@@ -32,6 +32,7 @@ class User {
   final String? location;
   final DateTime joinedAt;
   final bool isVerified;
+  final bool isFeatured;
   final double rating;
   final int reviewCount;
 
@@ -45,6 +46,7 @@ class User {
     this.location,
     required this.joinedAt,
     this.isVerified = false,
+    this.isFeatured = false,
     this.rating = 0.0,
     this.reviewCount = 0,
   });
@@ -62,6 +64,7 @@ class User {
     String? profileImage,
     String? location,
     bool? isVerified,
+    bool? isFeatured,
     double? rating,
     int? reviewCount,
   }) {
@@ -75,6 +78,7 @@ class User {
       location: location ?? this.location,
       joinedAt: joinedAt,
       isVerified: isVerified ?? this.isVerified,
+      isFeatured: isFeatured ?? this.isFeatured,
       rating: rating ?? this.rating,
       reviewCount: reviewCount ?? this.reviewCount,
     );
@@ -198,6 +202,56 @@ class Category {
     this.fundiCount = 0,
     this.isActive = true,
   });
+
+  // Create from API JSON response (simpler version)
+  factory Category.fromJson(Map<String, dynamic> json) {
+    return Category(
+      id: json['id']?.toString() ?? '',
+      name: json['name'] ?? '',
+      icon: json['icon'] ?? '🔧',
+      color: _parseColor(json['color']),
+      jobCount: json['job_count'] ?? 0,
+      fundiCount: json['fundi_count'] ?? 0,
+      isActive: json['is_active'] ?? true,
+    );
+  }
+
+  static Color _parseColor(String? colorStr) {
+    if (colorStr == null) return const Color(0xFFB87333);
+    try {
+      // Handle hex color format like #B87333
+      if (colorStr.startsWith('#')) {
+        return Color(int.parse(colorStr.replaceFirst('#', '0xFF')));
+      }
+      return const Color(0xFFB87333);
+    } catch (e) {
+      return const Color(0xFFB87333);
+    }
+  }
+}
+
+// Skill Model
+class Skill {
+  final String id;
+  final String name;
+  final String category;
+  final bool isActive;
+
+  Skill({
+    required this.id,
+    required this.name,
+    this.category = 'General',
+    this.isActive = true,
+  });
+
+  factory Skill.fromJson(Map<String, dynamic> json) {
+    return Skill(
+      id: json['id']?.toString() ?? '',
+      name: json['name'] ?? '',
+      category: json['category'] ?? 'General',
+      isActive: json['is_active'] ?? true,
+    );
+  }
 }
 
 // Job Model
@@ -217,6 +271,11 @@ class Job {
   final List<String> attachments;
   final bool isFeatured;
   final int applicationsCount;
+  // Client info from database
+  final String? clientName;
+  final String? clientImage;
+  final double? clientRating;
+  final int? clientReviewCount;
 
   Job({
     required this.id,
@@ -234,6 +293,10 @@ class Job {
     this.attachments = const [],
     this.isFeatured = false,
     this.applicationsCount = 0,
+    this.clientName,
+    this.clientImage,
+    this.clientRating,
+    this.clientReviewCount,
   });
 
   // Helper getters
@@ -334,6 +397,27 @@ class AppNotification {
     required this.timestamp,
     this.isRead = false,
     this.actionId,
+    this.actionType,
+  });
+}
+
+// Contact Message Model (from website contact form)
+class ContactMessage {
+  final String id;
+  final String userId;
+  final String title;
+  final String body;
+  final DateTime timestamp;
+  final bool isRead;
+  final String? actionType;
+
+  ContactMessage({
+    required this.id,
+    required this.userId,
+    required this.title,
+    required this.body,
+    required this.timestamp,
+    this.isRead = false,
     this.actionType,
   });
 }

@@ -5,6 +5,7 @@ import 'models.dart';
 import 'data.dart';
 import 'components.dart';
 import 'modals.dart';
+import 'api_service.dart';
 
 class FundisPage extends StatefulWidget {
   const FundisPage({super.key});
@@ -30,11 +31,13 @@ class _FundisPageState extends State<FundisPage> with TickerProviderStateMixin {
   late Animation<double> _filtersAnimation;
   
   // Fundi data
-  late List<Fundi> _allFundis;
-  late List<Fundi> _filteredFundis;
+  List<Fundi> _allFundis = [];
+  List<Fundi> _filteredFundis = [];
+  bool _isLoadingFundis = true;
+  String? _fundisError;
   
   // All unique skills for filter
-  late List<String> _allSkills;
+  List<String> _allSkills = [];
   
   @override
   void initState() {
@@ -50,19 +53,169 @@ class _FundisPageState extends State<FundisPage> with TickerProviderStateMixin {
       curve: Curves.easeInOut,
     );
     
-    // Load fundis
-    _allFundis = MockData.fundis;
-    _filteredFundis = _allFundis;
-    
-    // Extract all unique skills
-    _allSkills = _allFundis
-        .expand((fundi) => fundi.skills)
-        .toSet()
-        .toList()
-      ..sort();
+    // Load fundis from API
+    _loadFundisFromApi();
     
     // Add listener to search
     _searchController.addListener(_filterFundis);
+  }
+  
+  Future<void> _loadFundisFromApi() async {
+    setState(() {
+      _isLoadingFundis = true;
+      _fundisError = null;
+    });
+    
+    try {
+      final response = await ApiService.getFundis();
+      
+      if (response.success && response.data != null) {
+        final fundisList = response.data['fundis'] as List<dynamic>?;
+        if (fundisList != null) {
+          setState(() {
+            _allFundis = _parseFundisFromApi(fundisList);
+            _filteredFundis = _allFundis;
+            // Extract all unique skills
+            _allSkills = _allFundis
+                .expand((fundi) => fundi.skills)
+                .toSet()
+                .toList()
+              ..sort();
+            _isLoadingFundis = false;
+          });
+        } else {
+          setState(() {
+            _allFundis = MockData.fundis;
+            _filteredFundis = _allFundis;
+            _allSkills = _allFundis
+                .expand((fundi) => fundi.skills)
+                .toSet()
+                .toList()
+              ..sort();
+            _isLoadingFundis = false;
+          });
+        }
+      } else {
+        // Fall back to mock data
+        setState(() {
+          _allFundis = MockData.fundis;
+          _filteredFundis = _allFundis;
+          _allSkills = _allFundis
+              .expand((fundi) => fundi.skills)
+              .toSet()
+              .toList()
+            ..sort();
+          _fundisError = response.message;
+          _isLoadingFundis = false;
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _allFundis = MockData.fundis;
+        _filteredFundis = _allFundis;
+        _allSkills = _allFundis
+            .expand((fundi) => fundi.skills)
+            .toSet()
+            .toList()
+          ..sort();
+        _fundisError = e.toString();
+        _isLoadingFundis = false;
+      });
+    }
+  }
+  
+  List<Fundi> _parseFundisFromApi(List<dynamic> list) {
+    return list.map((json) {
+      // Handle is_verified, is_featured, is_available
+      bool isVerified = false;
+      bool isFeatured = false;
+      bool isAvailable = true;
+      
+      if (json['is_verified'] != null) {
+        if (json['is_verified'] is bool) {
+          isVerified = json['is_verified'];
+        } else if (json['is_verified'] is int) {
+          isVerified = json['is_verified'] == 1;
+        }
+      }
+      
+      if (json['is_featured'] != null) {
+        if (json['is_featured'] is bool) {
+          isFeatured = json['is_featured'];
+        } else if (json['is_featured'] is int) {
+          isFeatured = json['is_featured'] == 1;
+        }
+      }
+      
+      if (json['is_available'] != null) {
+        if (json['is_available'] is bool) {
+          isAvailable = json['is_available'];
+        } else if (json['is_available'] is int) {
+          isAvailable = json['is_available'] == 1;
+        }
+      }
+      
+      // Handle rating
+      double rating = 0.0;
+      if (json['rating'] != null) {
+        if (json['rating'] is double) {
+          rating = json['rating'];
+        } else if (json['rating'] is int) {
+          rating = (json['rating'] as int).toDouble();
+        }
+      }
+      
+      // Handle hourly_rate
+      double hourlyRate = 0.0;
+      if (json['hourly_rate'] != null) {
+        if (json['hourly_rate'] is double) {
+          hourlyRate = json['hourly_rate'];
+        } else if (json['hourly_rate'] is int) {
+          hourlyRate = (json['hourly_rate'] as int).toDouble();
+        }
+      }
+      
+      // Handle skills
+      List<String> skills = [];
+      if (json['skills'] != null) {
+        if (json['skills'] is List) {
+          skills = List<String>.from(json['skills']);
+        }
+      }
+      
+      // Handle certifications
+      List<String> certifications = [];
+      if (json['certifications'] != null) {
+        if (json['certifications'] is List) {
+          certifications = List<String>.from(json['certifications']);
+        }
+      }
+      
+      return Fundi(
+        id: json['id']?.toString() ?? '',
+        name: json['name'] ?? '',
+        email: json['email'] ?? '',
+        phone: json['phone'] ?? '',
+        profileImage: ApiService.getFullImageUrl(json['profile_image']),
+        location: json['location'],
+        joinedAt: json['created_at'] != null 
+            ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
+            : DateTime.now(),
+        isVerified: isVerified,
+        isFeatured: isFeatured,
+        rating: rating,
+        reviewCount: json['review_count'] ?? 0,
+        title: json['title'] ?? '',
+        bio: json['bio'] ?? '',
+        skills: skills,
+        certifications: certifications,
+        hourlyRate: hourlyRate,
+        jobsCompleted: json['jobs_completed'] ?? 0,
+        earnings: 0.0,
+        isAvailable: isAvailable,
+        languages: ['English'],
+      );
+    }).toList();
   }
   
   @override

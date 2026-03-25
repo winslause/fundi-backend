@@ -4,30 +4,64 @@
  * POST /api/auth/reset_password.php
  */
 
+// Clean any output buffers at the start
+if (ob_get_level()) {
+    ob_end_clean();
+}
+
+error_reporting(0);
+ini_set('display_errors', 0);
+
+// Include database config first (no session needed)
 require_once dirname(__DIR__, 2) . '/config/database.php';
-require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
 // Enable CORS
-enableCORS();
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '*';
+header("Access-Control-Allow-Origin: $origin");
+header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
+header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Session-Id");
+header("Access-Control-Allow-Credentials: true");
+header("Content-Type: application/json");
+
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(200);
+    exit;
+}
 
 // Only allow POST requests
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    errorResponse('Method not allowed', 405);
+    echo json_encode(['success' => false, 'message' => 'Method not allowed']);
+    exit;
 }
 
 try {
     // Get input data
-    $data = getJsonInput();
+    $input = file_get_contents('php://input');
+    $data = json_decode($input, true);
+    
+    if (json_last_error() !== JSON_ERROR_NONE) {
+        echo json_encode(['success' => false, 'message' => 'Invalid JSON input']);
+        exit;
+    }
     
     // Validate required fields
-    validateRequired($data, ['token', 'password']);
+    if (!isset($data['token']) || empty(trim($data['token']))) {
+        echo json_encode(['success' => false, 'message' => 'Missing token']);
+        exit;
+    }
     
-    $token = sanitize($data['token']);
+    if (!isset($data['password']) || empty($data['password'])) {
+        echo json_encode(['success' => false, 'message' => 'Missing password']);
+        exit;
+    }
+    
+    $token = htmlspecialchars(strip_tags(trim($data['token'])));
     $password = $data['password'];
     
     // Validate password length
     if (strlen($password) < 6) {
-        errorResponse('Password must be at least 6 characters');
+        echo json_encode(['success' => false, 'message' => 'Password must be at least 6 characters']);
+        exit;
     }
     
     $db = getDB();
@@ -43,11 +77,12 @@ try {
     $resetRequest = $stmt->fetch();
     
     if (!$resetRequest) {
-        errorResponse('Invalid or expired reset token');
+        echo json_encode(['success' => false, 'message' => 'Invalid or expired reset token']);
+        return;
     }
     
     // Hash new password
-    $hashedPassword = hashPassword($password);
+    $hashedPassword = password_hash($password, PASSWORD_BCRYPT);
     
     // Update user password
     $db->beginTransaction();
@@ -65,11 +100,20 @@ try {
     
     $db->commit();
     
-    successResponse(null, 'Password reset successful. You can now login with your new password');
+    echo json_encode([
+        'success' => true, 
+        'message' => 'Password reset successful. You can now login with your new password'
+    ]);
     
 } catch (PDOException $e) {
     if (isset($db)) {
         $db->rollBack();
     }
-    errorResponse('Failed to reset password: ' . $e->getMessage(), 500);
+    error_log("PDO Exception: " . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'Failed to reset password']);
+} catch (Exception $e) {
+    error_log("General Exception: " . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'An error occurred']);
 }

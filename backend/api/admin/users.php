@@ -195,13 +195,19 @@ try {
     
     // DELETE - Delete user
     elseif ($method === 'DELETE') {
-        $data = getJsonInput();
-        validateRequired($data, ['user_id']);
+        // Support user_id in query string or JSON body
+        $userId = $_GET['user_id'] ?? null;
         
-        $userId = (int)$data['user_id'];
+        if (!$userId) {
+            $data = getJsonInput();
+            validateRequired($data, ['user_id']);
+            $userId = (int)$data['user_id'];
+        } else {
+            $userId = (int)$userId;
+        }
         
         // Don't allow deleting self
-        if ($userId == $tokenData['user_id']) {
+        if ($userId == $_SESSION['user_id']) {
             errorResponse('Cannot delete your own account');
         }
         
