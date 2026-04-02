@@ -1147,7 +1147,11 @@ class _FundiProfileModalState extends State<_FundiProfileModal> with TickerProvi
                       text: 'Message',
                       onPressed: () {
                         Navigator.pop(context);
-                        context.showMessageModal(widget.fundi.id);
+                        context.showMessageModal(
+                          widget.fundi.id,
+                          recipientName: widget.fundi.name,
+                          recipientImage: widget.fundi.profileImage,
+                        );
                       },
                       icon: Icons.message,
                     ),
@@ -1348,7 +1352,11 @@ class _FundiProfileModalState extends State<_FundiProfileModal> with TickerProvi
           buttonText: 'Request Portfolio',
           onButtonPressed: () {
             Navigator.pop(context);
-            context.showMessageModal(widget.fundi.id);
+            context.showMessageModal(
+              widget.fundi.id,
+              recipientName: widget.fundi.name,
+              recipientImage: widget.fundi.profileImage,
+            );
           },
         ),
       );

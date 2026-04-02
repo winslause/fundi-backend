@@ -362,7 +362,12 @@ class _JobDetailsModalState extends State<JobDetailsModal> {
                     text: 'Message Client',
                     onPressed: () {
                       Navigator.pop(context);
-                      // Show message modal
+                      context.showMessageModal(
+                        widget.job.clientId,
+                        jobId: widget.job.id,
+                        recipientName: clientName,
+                        recipientImage: clientImage,
+                      );
                     },
                     icon: Icons.message,
                   ),
@@ -901,56 +906,90 @@ class _ApplicationModalState extends State<ApplicationModal> {
     super.dispose();
   }
 
-  void _handleSubmit() {
+  void _handleSubmit() async {
     if (_formKey.currentState!.validate()) {
       setState(() => _isSubmitting = true);
       
-      // Simulate API call
-      Future.delayed(const Duration(seconds: 2), () {
+      try {
+        // Debug: Log the values being sent
+        debugPrint('ApplicationModal: Submitting application...');
+        debugPrint('ApplicationModal: Job ID: ${widget.job.id}');
+        debugPrint('ApplicationModal: Bid: ${_bidController.text}');
+        debugPrint('ApplicationModal: Cover Letter: ${_coverLetterController.text}');
+        
+        // Call the actual API to submit the application
+        final response = await ApiService.applyForJob(
+          jobId: widget.job.id,
+          proposedBid: double.parse(_bidController.text),
+          coverLetter: _coverLetterController.text,
+        );
+        
         if (!mounted) return;
         
-        Navigator.pop(context); // Close application modal
-        
-        // Show success message
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            backgroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: const Icon(
-              Icons.check_circle,
-              color: Color(0xFFB87333),
-              size: 60,
-            ),
-            content: const Text(
-              'Application submitted successfully!',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 16,
-                color: Color(0xFF2C2C2C),
+        if (response.success) {
+          Navigator.pop(context); // Close application modal
+          
+          // Show success message
+          showDialog(
+            context: context,
+            builder: (context) => AlertDialog(
+              backgroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
               ),
-            ),
-            actions: [
-              Center(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    backgroundColor: const Color(0xFFB87333),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 12),
-                  ),
-                  child: const Text('OK'),
+              title: const Icon(
+                Icons.check_circle,
+                color: Color(0xFFB87333),
+                size: 60,
+              ),
+              content: const Text(
+                'Application submitted successfully!',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 16,
+                  color: Color(0xFF2C2C2C),
                 ),
               ),
-            ],
+              actions: [
+                Center(
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: const Color(0xFFB87333),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 12),
+                    ),
+                    child: const Text('OK'),
+                  ),
+                ),
+              ],
+            ),
+          );
+        } else {
+          // Show error message
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to submit application: ${response.message}'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          setState(() => _isSubmitting = false);
+        }
+      } catch (e) {
+        if (!mounted) return;
+        
+        // Show error message
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: ${e.toString()}'),
+            backgroundColor: Colors.red,
           ),
         );
-      });
+        setState(() => _isSubmitting = false);
+      }
     }
   }
 
@@ -960,6 +999,7 @@ class _ApplicationModalState extends State<ApplicationModal> {
       title: 'Apply for Job',
       child: Form(
         key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1032,8 +1072,8 @@ class _ApplicationModalState extends State<ApplicationModal> {
                 if (bid == null) {
                   return 'Please enter a valid number';
                 }
-                if (bid <= 0) {
-                  return 'Bid amount must be greater than 0';
+                if (bid < 0) {
+                  return 'Bid amount cannot be negative';
                 }
                 if (bid > widget.job.budget * 1.5) {
                   return 'Bid is too high (max ${MockData.formatCurrency(widget.job.budget * 1.5)})';
@@ -1279,12 +1319,16 @@ class MessageModal extends StatefulWidget {
   final String recipientId;
   final String? jobId;
   final bool isAssignedJob; // Whether this is a job assigned to the current fundi
+  String? recipientName; // Optional: recipient name from API
+  String? recipientImage; // Optional: recipient image from API
 
-  const MessageModal({
+  MessageModal({
     super.key,
     required this.recipientId,
     this.jobId,
     this.isAssignedJob = false,
+    this.recipientName,
+    this.recipientImage,
   });
 
   @override
@@ -1304,11 +1348,17 @@ class _MessageModalState extends State<MessageModal> {
   List<Map<String, dynamic>> _messageStats = [];
   int _totalSent = 0;
   int _totalReceived = 0;
+  // Local state for recipient info
+  String? _recipientName;
+  String? _recipientImage;
 
   @override
   void initState() {
     super.initState();
     _messageController.addListener(_onTextChanged);
+    // Initialize local state from widget parameters
+    _recipientName = widget.recipientName;
+    _recipientImage = widget.recipientImage;
     _loadMessageStats();
   }
 
@@ -1323,6 +1373,16 @@ class _MessageModalState extends State<MessageModal> {
       
       if (response.success && response.data != null) {
         final messages = response.data['messages'] as List<dynamic>?;
+        
+        // Get other user info from API response
+        final otherUser = ApiService.getOtherUserFromMessages(response.data);
+        if (otherUser != null && mounted) {
+          setState(() {
+            // Update recipient info from API
+            _recipientName = otherUser.name;
+            _recipientImage = otherUser.profileImage;
+          });
+        }
         if (messages != null && messages.isNotEmpty) {
           // Build last 7 days stats from actual messages
           final now = DateTime.now();
@@ -1426,6 +1486,19 @@ class _MessageModalState extends State<MessageModal> {
   }
 
   Future<void> _submitQuotation() async {
+    // Check if user is logged in
+    if (!ApiService.isLoggedIn) {
+      Navigator.pop(context); // Close message modal
+      Navigator.pushNamed(context, '/login');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please login to send a quotation'),
+          backgroundColor: Color(0xFFB87333),
+        ),
+      );
+      return;
+    }
+    
     if (_quotationAmountController.text.isEmpty || _quotationDescriptionController.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1496,6 +1569,7 @@ class _MessageModalState extends State<MessageModal> {
 
   @override
   Widget build(BuildContext context) {
+    // Use passed recipient info if available, otherwise fall back to MockData
     final recipient = MockData.getUserById(widget.recipientId);
     final isMobile = MediaQuery.of(context).size.width < 800;
 
@@ -1573,6 +1647,12 @@ class _MessageModalState extends State<MessageModal> {
   }
   
   Widget _buildMessageView(dynamic recipient) {
+    // Use local state (updated from API) if available, otherwise fall back to widget params or MockData
+    final displayName = _recipientName ?? widget.recipientName ?? recipient?.name ?? 'Unknown';
+    final displayImage = _recipientImage ?? widget.recipientImage ?? recipient?.profileImage;
+    final displayRole = recipient?.role ?? UserRole.client;
+    final displayId = widget.recipientId;
+    
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1588,8 +1668,18 @@ class _MessageModalState extends State<MessageModal> {
               children: [
                 CircleAvatar(
                   radius: 20,
-                  backgroundImage: recipient?.profileImage != null
-                      ? CachedNetworkImageProvider(recipient!.profileImage!)
+                  backgroundImage: displayImage != null
+                      ? CachedNetworkImageProvider(displayImage)
+                      : null,
+                  child: displayImage == null
+                      ? Text(
+                          displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFFB87333),
+                          ),
+                        )
                       : null,
                 ),
                 const SizedBox(width: 12),
@@ -1598,7 +1688,7 @@ class _MessageModalState extends State<MessageModal> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        recipient?.name ?? 'Unknown',
+                        displayName,
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
@@ -1646,6 +1736,19 @@ class _MessageModalState extends State<MessageModal> {
             onPressed: _isSending || !_hasText
                 ? null
                 : () async {
+                    // Check if user is logged in
+                    if (!ApiService.isLoggedIn) {
+                      Navigator.pop(context); // Close message modal
+                      Navigator.pushNamed(context, '/login');
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Please login to send a message'),
+                          backgroundColor: Color(0xFFB87333),
+                        ),
+                      );
+                      return;
+                    }
+                    
                     setState(() => _isSending = true);
                     
                     // Call API to send message
@@ -2065,7 +2168,7 @@ extension ModalExtensions on BuildContext {
     );
   }
 
-  void showMessageModal(String recipientId, {String? jobId, bool isAssignedJob = false}) {
+  void showMessageModal(String recipientId, {String? jobId, bool isAssignedJob = false, String? recipientName, String? recipientImage}) {
     showModalBottomSheet(
       context: this,
       isScrollControlled: true,
@@ -2074,6 +2177,8 @@ extension ModalExtensions on BuildContext {
         recipientId: recipientId,
         jobId: jobId,
         isAssignedJob: isAssignedJob,
+        recipientName: recipientName,
+        recipientImage: recipientImage,
       ),
     );
   }
@@ -2368,6 +2473,19 @@ class _AdminMessageModalState extends State<AdminMessageModal> {
                       onPressed: _isSending || !_hasText
                           ? null
                           : () async {
+                              // Check if user is logged in
+                              if (!ApiService.isLoggedIn) {
+                                Navigator.pop(context); // Close message modal
+                                Navigator.pushNamed(context, '/login');
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Please login to send a message'),
+                                    backgroundColor: Color(0xFFB87333),
+                                  ),
+                                );
+                                return;
+                              }
+                              
                               setState(() => _isSending = true);
                               
                               // Call API to send message

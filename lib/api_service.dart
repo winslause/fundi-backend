@@ -4,21 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
+import 'config.dart';
 
 /// API Service for connecting to the PHP backend
 /// Uses PHP Sessions for authentication
 class ApiService {
-  // Base URL for the API - update this to your server URL
-  // For local development with XAMPP on Windows, use:
-  //   - 'http://localhost/fundi/backend/api' for web browser
-  //   - 'http://10.0.2.2/fundi/backend/api' for Android emulator (emulator connects to host machine)
-  //   - 'http://127.0.0.1/fundi/backend/api' for iOS simulator
-  // For real device on same network, use your computer's local IP (e.g., 'http://192.168.1.100/fundi/backend/api')
-  // IMPORTANT: For Android phone connected via USB, you must use your computer's local IP address
-  // For LOCAL TESTING on same computer: Use 'http://localhost' or 'http://127.0.0.1'
-  // For REAL ANDROID DEVICE on WiFi: Use computer's IP (e.g., 'http://10.194.72.116')
-  // For ANDROID EMULATOR: Use 'http://10.0.2.2' (special IP for emulator)
-  static String baseUrl = 'http://10.194.72.116/fundi/backend/api';
+  // Base URL for the API - loaded from config.dart
+  // To change the base URL, edit lib/config.dart
+  static String baseUrl = AppConfig.baseUrl;
   
   /// Update the base URL (useful for changing between localhost and network IP)
   static void setBaseUrl(String url) {
@@ -761,6 +754,13 @@ class ApiService {
     }
   }
   
+  /// Get other user info from messages response
+  static User? getOtherUserFromMessages(dynamic data) {
+    if (data == null || data['other_user'] == null) return null;
+    final otherUserData = data['other_user'];
+    return _parseUserFromJson(otherUserData);
+  }
+  
   // ==================== QUOTATIONS API ====================
   
   /// Submit a quotation for an accepted job
@@ -1466,13 +1466,20 @@ class ApiService {
       final uri = Uri.parse('$baseUrl/jobs/all.php').replace(queryParameters: queryParams);
       debugPrint('ApiService.getAllJobs: Calling $uri');
       
-      final response = await http.get(uri, headers: _headers);
+      final response = await http.get(uri, headers: _headers).timeout(
+        Duration(seconds: AppConfig.apiTimeoutSeconds),
+        onTimeout: () {
+          debugPrint('ApiService.getAllJobs: Request timed out after ${AppConfig.apiTimeoutSeconds} seconds');
+          throw Exception('Connection timed out. Please check if the server is running.');
+        },
+      );
       debugPrint('ApiService.getAllJobs: Response status: ${response.statusCode}');
       debugPrint('ApiService.getAllJobs: Response body: ${response.body}');
       return _handleResponse(response);
     } catch (e) {
       debugPrint('ApiService.getAllJobs: Exception: $e');
-      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
+      String errorMessage = _getNetworkErrorMessage(e);
+      return ApiResponse(success: false, message: errorMessage);
     }
   }
   
@@ -1540,6 +1547,66 @@ class ApiService {
   }
   
   // ==================== HELPER METHODS ====================
+  
+  /// Get user-friendly error message for network errors
+  static String _getNetworkErrorMessage(dynamic error) {
+    final errorString = error.toString().toLowerCase();
+    
+    if (errorString.contains('failed to fetch') || errorString.contains('connection refused')) {
+      return 'Cannot connect to server. Please check:\n'
+          '1. XAMPP Apache is running\n'
+          '2. Your IP address is correct in lib/config.dart\n'
+          '3. Your device and computer are on the same network\n\n'
+          'Current server: $baseUrl\n\n'
+          'To find your IP address:\n'
+          '- Windows: Open CMD and type "ipconfig"\n'
+          '- Look for IPv4 Address under your WiFi adapter\n\n'
+          'Update lib/config.dart with your correct IP address.';
+    } else if (errorString.contains('timed out') || errorString.contains('timeout')) {
+      return 'Connection timed out. The server is not responding.\n'
+          'Please check:\n'
+          '1. XAMPP Apache is running\n'
+          '2. Your computer is not in sleep mode\n'
+          '3. Your network connection is stable';
+    } else if (errorString.contains('network is unreachable')) {
+      return 'Network is unreachable. Please check:\n'
+          '1. Your device is connected to WiFi\n'
+          '2. Your computer and device are on the same network';
+    } else if (errorString.contains('no route to host')) {
+      return 'Cannot reach the server. Please check:\n'
+          '1. The IP address in lib/config.dart is correct\n'
+          '2. Your computer is on the same network as your device';
+    }
+    
+    return 'Network error: ${error.toString()}';
+  }
+  
+  /// Test connection to the server
+  static Future<ApiResponse> testConnection() async {
+    try {
+      debugPrint('ApiService.testConnection: Testing connection to $baseUrl');
+      final uri = Uri.parse('$baseUrl/jobs/all.php?limit=1');
+      
+      final response = await http.get(uri, headers: _headers).timeout(
+        Duration(seconds: 10),
+        onTimeout: () {
+          throw Exception('Connection timed out');
+        },
+      );
+      
+      debugPrint('ApiService.testConnection: Success - Status ${response.statusCode}');
+      return ApiResponse(
+        success: true,
+        message: 'Connection successful! Server is reachable.',
+      );
+    } catch (e) {
+      debugPrint('ApiService.testConnection: Failed - $e');
+      return ApiResponse(
+        success: false,
+        message: _getNetworkErrorMessage(e),
+      );
+    }
+  }
   
   /// Handle HTTP response
   static ApiResponse _handleResponse(http.Response response) {
@@ -2052,6 +2119,10 @@ class ApiFundiDashboard {
             : DateTime.now(),
         isRead: isRead,
         jobId: json['job_id']?.toString(),
+        otherUserId: json['other_user_id']?.toString(),
+        otherUserName: json['other_user_name']?.toString(),
+        otherUserImage: json['other_user_image']?.toString(),
+        otherUserRole: json['other_user_role']?.toString(),
       );
     }).toList();
   }
@@ -2348,6 +2419,10 @@ class ApiClientDashboard {
             : DateTime.now(),
         isRead: isRead,
         jobId: json['job_id']?.toString(),
+        otherUserId: json['other_user_id']?.toString(),
+        otherUserName: json['other_user_name']?.toString(),
+        otherUserImage: json['other_user_image']?.toString(),
+        otherUserRole: json['other_user_role']?.toString(),
       );
     }).toList();
   }

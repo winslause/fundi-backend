@@ -9,6 +9,13 @@
 // CORS fix - MUST be at the very top before any output
 require_once dirname(__DIR__) . '/cors_handler.php';
 
+// Handle OPTIONS preflight - exit early before any other checks
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    // CORS headers are already set by cors_handler.php
+    http_response_code(200);
+    exit;
+}
+
 require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
@@ -38,6 +45,7 @@ try {
             j.budget,
             j.location,
             j.required_skills,
+            j.attachments,
             j.status,
             j.is_featured,
             j.applications_count,

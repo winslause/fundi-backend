@@ -8,6 +8,7 @@
 
 // CORS fix - MUST be at the very top before any output
 require_once dirname(__DIR__) . '/cors_handler.php';
+require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
 // Only allow GET requests

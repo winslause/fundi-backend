@@ -115,6 +115,14 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
     );
     _sidebarController.forward();
     
+    // Initialize lists to prevent LateInitializationError
+    _availableJobs = [];
+    _myApplications = [];
+    _myJobs = [];
+    _messages = [];
+    _notifications = [];
+    _reviewsReceived = [];
+    
     // Load fundi data
     _loadFundiData();
     
@@ -1628,11 +1636,21 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
       itemCount: _messages.length,
       itemBuilder: (context, index) {
         final message = _messages[index];
-        final otherUser = MockData.getUserById(
-          message.senderId == (_currentFundi?.id ?? _currentUser?.id)
-              ? message.receiverId
-              : message.senderId
-        );
+        // Use other user info from API if available, otherwise fall back to MockData
+        final otherUserId = message.senderId == (_currentFundi?.id ?? _currentUser?.id)
+            ? message.receiverId
+            : message.senderId;
+        final otherUser = message.otherUserName != null
+            ? User(
+                id: message.otherUserId ?? otherUserId,
+                name: message.otherUserName!,
+                email: '',
+                phone: '',
+                role: message.otherUserRole == 'fundi' ? UserRole.fundi : UserRole.client,
+                profileImage: message.otherUserImage,
+                joinedAt: DateTime.now(),
+              )
+            : MockData.getUserById(otherUserId);
         
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
@@ -1669,6 +1687,8 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
               context.showMessageModal(
                 otherUser!.id,
                 jobId: message.jobId,
+                recipientName: otherUser.name,
+                recipientImage: otherUser.profileImage,
               );
             },
           ),

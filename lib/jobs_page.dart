@@ -1199,7 +1199,12 @@ class _JobDetailsModalState extends State<_JobDetailsModal> {
                       onPressed: () {
                         // Use clientId from job
                         Navigator.pop(context);
-                        context.showMessageModal(widget.job.clientId, jobId: widget.job.id);
+                        context.showMessageModal(
+                          widget.job.clientId,
+                          jobId: widget.job.id,
+                          recipientName: clientName,
+                          recipientImage: clientImage,
+                        );
                       },
                       icon: Icons.message,
                     ),

@@ -44,14 +44,47 @@ try {
     
     $receiverId = (int)$data['receiver_id'];
     $content = sanitize($data['content']);
-    $jobId = isset($data['job_id']) ? (int)$data['job_id'] : null;
+    $jobIdInput = isset($data['job_id']) ? $data['job_id'] : null;
+    $jobId = null;
     
     if (empty(trim($content))) {
         errorResponse('Message content cannot be empty');
     }
     
-    // Verify receiver
+    // Get database connection
     $db = getDB();
+    
+    // Convert unique_id to numeric id if needed
+    if ($jobIdInput !== null && $jobIdInput !== '') {
+        // Check if it's a numeric id or unique_id
+        if (is_numeric($jobIdInput)) {
+            // Verify the numeric job_id exists in database
+            $stmt = $db->prepare("SELECT id FROM jobs WHERE id = ?");
+            $stmt->execute([(int)$jobIdInput]);
+            $job = $stmt->fetch();
+            
+            if ($job) {
+                $jobId = (int)$job['id'];
+            } else {
+                // Job not found, set to null to avoid foreign key constraint
+                $jobId = null;
+            }
+        } else {
+            // It's a unique_id, look up the numeric id
+            $stmt = $db->prepare("SELECT id FROM jobs WHERE unique_id = ?");
+            $stmt->execute([$jobIdInput]);
+            $job = $stmt->fetch();
+            
+            if ($job) {
+                $jobId = (int)$job['id'];
+            } else {
+                // Job not found, set to null to avoid foreign key constraint
+                $jobId = null;
+            }
+        }
+    }
+    
+    // Verify receiver
     $stmt = $db->prepare("SELECT id, name, email, role FROM users WHERE id = ?");
     $stmt->execute([$receiverId]);
     $receiver = $stmt->fetch();
@@ -67,6 +100,19 @@ try {
     
     if (!$sender) {
         errorResponse('Sender not found');
+    }
+    
+    // Final validation: if job_id is set, verify it exists right before insert
+    // This prevents foreign key constraint errors if job was deleted between validation and insert
+    if ($jobId !== null) {
+        $stmt = $db->prepare("SELECT id FROM jobs WHERE id = ?");
+        $stmt->execute([$jobId]);
+        $jobExists = $stmt->fetch();
+        
+        if (!$jobExists) {
+            // Job doesn't exist, set to null to avoid foreign key constraint
+            $jobId = null;
+        }
     }
     
     // Insert message

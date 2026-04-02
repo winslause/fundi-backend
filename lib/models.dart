@@ -366,6 +366,11 @@ class Message {
   final DateTime timestamp;
   final bool isRead;
   final String? jobId; // Optional job context
+  // Other user info from API
+  final String? otherUserId;
+  final String? otherUserName;
+  final String? otherUserImage;
+  final String? otherUserRole;
 
   Message({
     required this.id,
@@ -375,6 +380,10 @@ class Message {
     required this.timestamp,
     this.isRead = false,
     this.jobId,
+    this.otherUserId,
+    this.otherUserName,
+    this.otherUserImage,
+    this.otherUserRole,
   });
 }
 

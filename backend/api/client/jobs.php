@@ -5,12 +5,11 @@
  * POST /api/client/jobs.php
  */
 
+// CORS fix - MUST be at the very top before any output
+require_once dirname(__FILE__) . '/../cors_handler.php';
+
 require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
-
-// Enable CORS and send session header
-enableCORS();
-sendSessionHeader();
 
 // Handle preflight requests
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {

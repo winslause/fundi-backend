@@ -132,7 +132,19 @@ try {
     $stmt = $db->prepare("
         SELECT m.*, 
                sender.name as sender_name, sender.profile_image as sender_image,
-               receiver.name as receiver_name
+               receiver.name as receiver_name, receiver.profile_image as receiver_image, receiver.role as receiver_role,
+               CASE 
+                   WHEN m.sender_id = ? THEN receiver.name
+                   ELSE sender.name
+               END as other_user_name,
+               CASE 
+                   WHEN m.sender_id = ? THEN receiver.profile_image
+                   ELSE sender.profile_image
+               END as other_user_image,
+               CASE 
+                   WHEN m.sender_id = ? THEN receiver.role
+                   ELSE sender.role
+               END as other_user_role
         FROM messages m
         JOIN users sender ON m.sender_id = sender.id
         JOIN users receiver ON m.receiver_id = receiver.id
@@ -140,7 +152,7 @@ try {
         ORDER BY m.created_at DESC
         LIMIT 50
     ");
-    $stmt->execute([$userId, $userId]);
+    $stmt->execute([$userId, $userId, $userId, $userId, $userId]);
     $messages = $stmt->fetchAll();
     $dashboardData['messages'] = $messages;
     
