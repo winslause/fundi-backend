@@ -63,7 +63,7 @@ class _AppState extends State<App> {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       home: _isInitialized
-          ? (_isFirstVisit ? const LandingPage() : const HomePage())
+          ? const LandingPage()
           : const Scaffold(
               body: Center(
                 child: CircularProgressIndicator(

@@ -90,8 +90,9 @@ class BaseModal extends StatelessWidget {
 
 class JobDetailsModal extends StatefulWidget {
   final Job job;
+  final VoidCallback? onApplicationSubmitted;
 
-  const JobDetailsModal({super.key, required this.job});
+  const JobDetailsModal({super.key, required this.job, this.onApplicationSubmitted});
 
   @override
   State<JobDetailsModal> createState() => _JobDetailsModalState();
@@ -516,7 +517,10 @@ class _JobDetailsModalState extends State<JobDetailsModal> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => ApplicationModal(job: job),
+      builder: (context) => ApplicationModal(
+        job: job,
+        onApplicationSubmitted: widget.onApplicationSubmitted,
+      ),
     );
   }
 
@@ -886,8 +890,9 @@ class FundiProfileModal extends StatelessWidget {
 
 class ApplicationModal extends StatefulWidget {
   final Job job;
+  final VoidCallback? onApplicationSubmitted;
 
-  const ApplicationModal({super.key, required this.job});
+  const ApplicationModal({super.key, required this.job, this.onApplicationSubmitted});
 
   @override
   State<ApplicationModal> createState() => _ApplicationModalState();
@@ -928,6 +933,9 @@ class _ApplicationModalState extends State<ApplicationModal> {
         
         if (response.success) {
           Navigator.pop(context); // Close application modal
+          
+          // Call the callback to refresh dashboard data
+          widget.onApplicationSubmitted?.call();
           
           // Show success message
           showDialog(
@@ -2109,12 +2117,15 @@ class _MessageModalState extends State<MessageModal> {
 
 // Extension for easy modal access
 extension ModalExtensions on BuildContext {
-  void showJobDetails(Job job) {
+  void showJobDetails(Job job, {VoidCallback? onApplicationSubmitted}) {
     showModalBottomSheet(
       context: this,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => JobDetailsModal(job: job),
+      builder: (context) => JobDetailsModal(
+        job: job,
+        onApplicationSubmitted: onApplicationSubmitted,
+      ),
     );
   }
 
@@ -2127,12 +2138,15 @@ extension ModalExtensions on BuildContext {
     );
   }
 
-  void showApplicationModal(Job job) {
+  void showApplicationModal(Job job, {VoidCallback? onApplicationSubmitted}) {
     showModalBottomSheet(
       context: this,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => ApplicationModal(job: job),
+      builder: (context) => ApplicationModal(
+        job: job,
+        onApplicationSubmitted: onApplicationSubmitted,
+      ),
     );
   }
 

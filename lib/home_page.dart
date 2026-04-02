@@ -244,6 +244,33 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
               
+              // Mobile Menu Overlay (fixed, not scrolling)
+              if (isMobile && _isMobileMenuOpen)
+                Positioned(
+                  top: isMobileApk ? 120 : 80,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Material(
+                    elevation: 100,
+                    shadowColor: Colors.black54,
+                    child: Container(
+                      color: const Color(0xFFC0C0C0).withOpacity(0.98),
+                      child: SingleChildScrollView(
+                        child: MobileMenu(
+                          currentPage: 'home',
+                          scrollController: _scrollController,
+                          onClose: () {
+                            setState(() {
+                              _isMobileMenuOpen = false;
+                            });
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              
               // Main content
               CustomScrollView(
                 controller: _scrollController,
@@ -270,22 +297,8 @@ class _HomePageState extends State<HomePage> {
                         });
                       },
                     ),
-                  ),
-                  
-                  // Mobile Menu Dropdown
-                  if (isMobile && _isMobileMenuOpen)
-                    SliverToBoxAdapter(
-                      child: MobileMenu(
-                        currentPage: 'home',
-                        scrollController: _scrollController,
-                        onClose: () {
-                          setState(() {
-                            _isMobileMenuOpen = false;
-                          });
-                        },
-                      ),
-                    ),
-                  
+),
+
                   // Hero Section
                   SliverToBoxAdapter(
                     child: Container(
@@ -714,7 +727,7 @@ class _HomePageState extends State<HomePage> {
       ),
     );
   }
-  
+
   Widget _buildSectionTitle(String title, String subtitle, bool isMobile) {
     return Column(
       children: [

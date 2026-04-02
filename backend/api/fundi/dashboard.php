@@ -17,9 +17,7 @@ require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
 // Enable CORS
 enableCORS();
-
-// Start session for authentication
-session_start();
+sendSessionHeader();
 
 // Only allow GET requests
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
@@ -83,7 +81,8 @@ try {
     // Get my applications
     $stmt = $db->prepare("
         SELECT ja.*, j.title as job_title, j.budget as job_budget, 
-               j.location as job_location, j.status as job_status
+               j.location as job_location, j.status as job_status,
+               j.unique_id as job_unique_id
         FROM job_applications ja
         JOIN jobs j ON ja.job_id = j.id
         WHERE ja.fundi_id = ?

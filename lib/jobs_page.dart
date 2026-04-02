@@ -34,6 +34,10 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
   bool _isLoadingJobs = true;
   String? _jobsError;
   
+  // Categories from API
+  List<Category> _categories = [];
+  bool _isLoadingCategories = true;
+  
   @override
   void initState() {
     super.initState();
@@ -50,6 +54,7 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
     
     // Load jobs from API
     _loadJobsFromApi();
+    _loadCategoriesFromApi();
     
     // Add listener to search
     _searchController.addListener(_filterJobs);
@@ -105,6 +110,42 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
         _jobsError = 'Network error: $e';
         _isLoadingJobs = false;
       });
+    }
+  }
+  
+  Future<void> _loadCategoriesFromApi() async {
+    try {
+      final response = await ApiService.getCategories();
+      if (response.success && response.data != null) {
+        final categoriesList = response.data['categories'] as List<dynamic>?;
+        if (categoriesList != null) {
+          setState(() {
+            _categories = categoriesList.map((c) => Category(
+              id: c['id']?.toString() ?? '',
+              name: c['name'] ?? '',
+              icon: c['icon'] ?? '🔧',
+              color: _parseColor(c['color']),
+            )).toList();
+            _isLoadingCategories = false;
+          });
+        } else {
+          setState(() => _isLoadingCategories = false);
+        }
+      } else {
+        setState(() => _isLoadingCategories = false);
+      }
+    } catch (e) {
+      debugPrint('JobsPage: Error loading categories - $e');
+      setState(() => _isLoadingCategories = false);
+    }
+  }
+  
+  Color _parseColor(String? colorHex) {
+    if (colorHex == null || colorHex.isEmpty) return const Color(0xFFB87333);
+    try {
+      return Color(int.parse(colorHex.replaceFirst('#', '0xFF')));
+    } catch (_) {
+      return const Color(0xFFB87333);
     }
   }
   
@@ -455,7 +496,7 @@ class _JobsPageState extends State<JobsPage> with TickerProviderStateMixin {
                             child: Row(
                               children: [
                                 _buildCategoryChip(null, 'All', Icons.all_inclusive),
-                                ...MockData.categories.map((category) {
+                                ...(_categories.isEmpty ? MockData.categories : _categories).map((category) {
                                   return _buildCategoryChip(
                                     category.id,
                                     category.name,

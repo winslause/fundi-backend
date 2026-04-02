@@ -1207,7 +1207,7 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
                       children: [
                         JobCard(
                           job: job,
-                          onTap: () => context.showJobDetails(job),
+                          onTap: () => context.showJobDetails(job, onApplicationSubmitted: _loadFundiData),
                         ),
                         if (hasApplied)
                           Positioned(
@@ -1281,7 +1281,20 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
       itemCount: _myApplications.length,
       itemBuilder: (context, index) {
         final application = _myApplications[index];
-        final job = MockData.jobs.firstWhere((j) => j.id == application.jobId);
+        final job = _availableJobs.firstWhere(
+          (j) => j.id == application.jobId,
+          orElse: () => Job(
+            id: application.jobId,
+            title: 'Job #${application.jobId}',
+            description: '',
+            categoryId: '',
+            clientId: '',
+            budget: 0,
+            location: '',
+            postedAt: DateTime.now(),
+            status: JobStatus.open,
+          ),
+        );
         
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -2799,7 +2812,20 @@ class _FundiDashboardState extends State<FundiDashboard> with TickerProviderStat
   // ==================== HELPER WIDGETS ====================
   
   Widget _buildApplicationTile(JobApplication application, [bool isMobile = false]) {
-    final job = MockData.jobs.firstWhere((j) => j.id == application.jobId);
+    final job = _availableJobs.firstWhere(
+      (j) => j.id == application.jobId,
+      orElse: () => Job(
+        id: application.jobId,
+        title: 'Job #${application.jobId}',
+        description: '',
+        categoryId: '',
+        clientId: '',
+        budget: 0,
+        location: '',
+        postedAt: DateTime.now(),
+        status: JobStatus.open,
+      ),
+    );
     
     return Container(
       margin: EdgeInsets.only(bottom: isMobile ? 6 : 8),

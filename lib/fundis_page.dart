@@ -84,41 +84,31 @@ class _FundisPageState extends State<FundisPage> with TickerProviderStateMixin {
             _isLoadingFundis = false;
           });
         } else {
+          // Show empty state instead of fallback to mock data
           setState(() {
-            _allFundis = MockData.fundis;
-            _filteredFundis = _allFundis;
-            _allSkills = _allFundis
-                .expand((fundi) => fundi.skills)
-                .toSet()
-                .toList()
-              ..sort();
+            _allFundis = [];
+            _filteredFundis = [];
+            _allSkills = [];
             _isLoadingFundis = false;
           });
         }
       } else {
-        // Fall back to mock data
+        // Show empty state instead of fallback to mock data
         setState(() {
-          _allFundis = MockData.fundis;
-          _filteredFundis = _allFundis;
-          _allSkills = _allFundis
-              .expand((fundi) => fundi.skills)
-              .toSet()
-              .toList()
-            ..sort();
+          _allFundis = [];
+          _filteredFundis = [];
+          _allSkills = [];
           _fundisError = response.message;
           _isLoadingFundis = false;
         });
       }
     } catch (e) {
+      // Show error instead of fallback to mock data
       setState(() {
-        _allFundis = MockData.fundis;
-        _filteredFundis = _allFundis;
-        _allSkills = _allFundis
-            .expand((fundi) => fundi.skills)
-            .toSet()
-            .toList()
-          ..sort();
-        _fundisError = e.toString();
+        _allFundis = [];
+        _filteredFundis = [];
+        _allSkills = [];
+        _fundisError = 'Network error: $e';
         _isLoadingFundis = false;
       });
     }

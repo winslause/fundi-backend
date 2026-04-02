@@ -2033,6 +2033,10 @@ class ApiFundiDashboard {
         attachments: attachments,
         isFeatured: isFeatured,
         applicationsCount: json['applications_count'] ?? 0,
+        clientName: json['client_name'],
+        clientImage: json['client_image'] != null ? ApiService.getFullImageUrl(json['client_image']) : null,
+        clientRating: json['client_rating'] != null ? (json['client_rating'] is double ? json['client_rating'] : double.tryParse(json['client_rating'].toString()) ?? 0.0) : null,
+        clientReviewCount: json['client_review_count'] != null ? (json['client_review_count'] is int ? json['client_review_count'] : int.tryParse(json['client_review_count'].toString()) ?? 0) : null,
       );
     }).toList();
   }
@@ -2068,7 +2072,7 @@ class ApiFundiDashboard {
       
       return JobApplication(
         id: json['unique_id'] ?? json['id']?.toString() ?? '',
-        jobId: json['job_id']?.toString() ?? '',
+        jobId: json['job_unique_id'] ?? json['job_id']?.toString() ?? '',
         fundiId: json['fundi_id']?.toString() ?? '',
         proposedBid: proposedBid,
         coverLetter: json['cover_letter'] ?? '',
