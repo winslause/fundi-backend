@@ -244,34 +244,7 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
               
-              // Mobile Menu Overlay (fixed, not scrolling)
-              if (isMobile && _isMobileMenuOpen)
-                Positioned(
-                  top: isMobileApk ? 120 : 80,
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Material(
-                    elevation: 100,
-                    shadowColor: Colors.black54,
-                    child: Container(
-                      color: const Color(0xFFC0C0C0).withOpacity(0.98),
-                      child: SingleChildScrollView(
-                        child: MobileMenu(
-                          currentPage: 'home',
-                          scrollController: _scrollController,
-                          onClose: () {
-                            setState(() {
-                              _isMobileMenuOpen = false;
-                            });
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              
-              // Main content
+              // Main content (rendered first, so behind the menu)
               CustomScrollView(
                 controller: _scrollController,
                 slivers: [
@@ -681,6 +654,33 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ],
               ),
+              
+              // Mobile Menu Overlay (rendered last, so on top)
+              if (isMobile && _isMobileMenuOpen)
+                Positioned(
+                  top: isMobileApk ? 120 : 80,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Material(
+                    elevation: 100,
+                    shadowColor: Colors.black54,
+                    child: Container(
+                      color: const Color(0xFFC0C0C0).withOpacity(0.98),
+                      child: SingleChildScrollView(
+                        child: MobileMenu(
+                          currentPage: 'home',
+                          scrollController: _scrollController,
+                          onClose: () {
+                            setState(() {
+                              _isMobileMenuOpen = false;
+                            });
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           );
         },
